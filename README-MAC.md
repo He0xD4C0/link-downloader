@@ -45,9 +45,8 @@ Copyright (C) 2026 MoyerZhang-Claude. 本移植沿用 GPL-3.0（见 LICENSE）�
 ## 开发状态与验证
 
 已在 Linux/Python 3.12 上执行离线 14 项回归测试（本地 HTTP 服务器、重定向、取消、截断、禁止覆盖、Darwin 平台模拟、Deno 安装和明文账号保存拒绝）。
-已通过 Python 编译检查、shell 语法检查。未在真实 macOS 上执行 POSIX/Qt GUI 或真实站点下载，未验证 PyPI 的每个 arm64 wheel。
-在实际 Mac 通过安装和诊断后，先测试一个自有/获授权的视频链接和普通文件，确认下载内容、暂停、重试和进度。
-当前是开发预览，不是正式发布。
+已通过 Python 编译检查、shell 语法检查。2026-12-20：一台 Apple Silicon Mac（macOS 26.5.1）完成安装；安装日志显示 arm64、Qt、yt-dlp、原版解析核心导入检查 PASS，依赖安装及 Info.plist 校验成功。项目维护者随后反馈基础功能测试均可用。尚未开展多机型、多站点、完整长时间下载回归，亦无 Intel Mac 验证。
+当前为公开测试候选版，不是稳定版。
 
 ## 从本 Fork 构建（供开发者）
 
@@ -65,8 +64,8 @@ python3 macos/package_preview.py
 
 ## 后续计划
 
-- [ ] Apple Silicon 真机安装、Qt 窗口和授权测试链接验证
-- [ ] Qt 相关依赖的 macOS arm64 wheel 验证
+- [x] Apple Silicon 首台真机安装及基础功能测试（维护者反馈）
+- [x] 首台测试机的 Qt 等所需 Python 依赖安装及导入检查
 - [ ] 网盘 Go 引擎移植与授权/Keychain 安全存储
 - [ ] 完成退出、暂停及恢复的真机回归
 - [ ] 核对第三方组件许可证，再准备正式 macOS 安装包
