@@ -2,6 +2,7 @@
 
 > **非官方 macOS 移植开发预览**（基于上游 v2.9.2）。已完成首台 Apple Silicon Mac 的安装及维护者基础测试反馈；仍为预览版，不是稳定版。
 
+- **[下载 Preview 1 安装包](https://github.com/JasonJSL302/LinkDownloader-Mac/releases/download/v2.9.2-mac-preview.1/LinkDownloader-Mac-2.9.2-preview1.zip)** · [发布说明](https://github.com/JasonJSL302/LinkDownloader-Mac/releases/tag/v2.9.2-mac-preview.1)
 - [macOS 安装说明、支持范围与测试计划](README-MAC.md)
 - [上游原项目](https://github.com/MoyerZhang-Claude/link-downloader)
 - GPL-3.0，保留原作者署名和许可。仅处理依法拥有权利或已获明确授权的内容。
