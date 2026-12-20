@@ -1,6 +1,6 @@
 # LinkDownloader Mac · Apple Silicon
 
-> **非官方 macOS 移植开发预览**（基于上游 v2.9.2）。目前尚未完成 Mac 真机验证，不是正式发布版。
+> **非官方 macOS 移植开发预览**（基于上游 v2.9.2）。已完成首台 Apple Silicon Mac 的安装及维护者基础测试反馈；仍为预览版，不是稳定版。
 
 - [macOS 安装说明、支持范围与测试计划](README-MAC.md)
 - [上游原项目](https://github.com/MoyerZhang-Claude/link-downloader)
