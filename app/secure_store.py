@@ -9,6 +9,7 @@ import ctypes
 import http.cookiejar
 import json
 import os
+import sys
 import threading
 
 from . import fsutil
@@ -57,12 +58,16 @@ def protect(data):
         return MAGIC + _backend[0](data)
     if os.name == 'nt':
         return MAGIC + dpapi(data, True)
+    if sys.platform == 'darwin':
+        raise OSError('Mac beta: encrypted account storage not implemented; refusing plaintext')
     return MAGIC_PLAIN + data
 
 
 def unprotect(blob):
     head, body = blob[:4], blob[4:]
     if head == MAGIC_PLAIN:
+        if sys.platform == 'darwin':
+            raise OSError('Mac beta: plaintext account import disabled')
         return body
     if head != MAGIC:
         raise ValueError('不是加密的登录信息文件')

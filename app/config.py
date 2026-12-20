@@ -90,8 +90,10 @@ def app_root():
 
 
 def data_root():
-    """用户数据目录 %APPDATA%\\VideoDownloader：设置、下载历史、未完成的任务、网站登录信息、头像、日志、内核更新。
-    装在 Program Files 里也能写；卸载 / 升级软件不会丢。B站登录和网盘账号本来就在这里。"""
+    """用户数据目录：Windows 为 %APPDATA%\\VideoDownloader，macOS 为 ~/Library/Application Support/LinkDownloader Mac/Data。
+    显式设置了 APPDATA（便携使用、测试隔离）时优先使用它。"""
+    if sys.platform == 'darwin' and not os.environ.get('APPDATA'):
+        return os.path.expanduser('~/Library/Application Support/LinkDownloader Mac/Data')
     return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'VideoDownloader')
 
 
@@ -167,7 +169,7 @@ def _apply_pending():
 
 
 try:
-    os.makedirs(DATA, exist_ok=True)
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
     _apply_pending()
     _auto_migrate()
 except OSError:
@@ -368,4 +370,9 @@ def ffmpeg_dir():
     for d in (os.path.join(ROOT, 'ffmpeg'), os.path.join(getattr(sys, '_MEIPASS', ROOT), 'ffmpeg')):
         if os.path.isfile(os.path.join(d, exe_name('ffmpeg'))):
             return d
+    if sys.platform == 'darwin':
+        found = shutil.which('ffmpeg') or ''
+        for d in ('/opt/homebrew/bin', '/usr/local/bin', os.path.dirname(found)):
+            if d and all(os.access(os.path.join(d, exe_name(n)), os.X_OK) for n in ('ffmpeg', 'ffprobe')):
+                return d
     return None

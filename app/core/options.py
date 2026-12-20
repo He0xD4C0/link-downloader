@@ -72,8 +72,8 @@ def _find_js_runtimes(verify=True):
         bundled = os.path.join(ROOT, 'runtime', exe_name(name))
         if os.path.isfile(bundled):
             runtimes[name] = {'path': bundled}
-        elif shutil.which(name):
-            runtimes[name] = {}
+        elif (found := shutil.which(name)):
+            runtimes[name] = {'path': found}
     return runtimes
 
 

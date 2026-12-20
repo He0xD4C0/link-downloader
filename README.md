@@ -1,3 +1,15 @@
+# LinkDownloader Mac · Apple Silicon
+
+> **非官方 macOS 移植开发预览**（基于上游 v2.9.2）。目前尚未完成 Mac 真机验证，不是正式发布版。
+
+- [macOS 安装说明、支持范围与测试计划](README-MAC.md)
+- [上游原项目](https://github.com/MoyerZhang-Claude/link-downloader)
+- GPL-3.0，保留原作者署名和许可。仅处理依法拥有权利或已获明确授权的内容。
+
+Mac 版目前提供独立的 Qt 前端，接入原版视频解析核心，支持普通 HTTP(S) 文件直链。网盘分享解析、登录、BT、Telegram 等暂未移植。
+
+## 原版项目说明（以下为上游 Windows / Android 文档）
+
 # 链接解析下载器
 
 把分享链接粘贴进来，就能下载里面的视频、图片和文件。抖音、B站、YouTube、X 等上千个网站，百度、夸克等网盘，还有磁力链接、Telegram 都行。

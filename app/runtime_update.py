@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import sys
 import threading
 import time
 import urllib.request
@@ -43,12 +44,14 @@ def _log(level, msg):
 
 def _asset_name():
     arch = 'aarch64' if platform.machine().upper() in ('ARM64', 'AARCH64') else 'x86_64'
+    if sys.platform == 'darwin':
+        return f'deno-{arch}-apple-darwin.zip'
     return f'deno-{arch}-pc-windows-msvc.zip'
 
 
 def supported():
-    """只有 Windows 电脑版需要（安卓版用系统 WebView 的 V8）。"""
-    return os.name == 'nt' and platform.machine().upper() in ('AMD64', 'X86_64', 'ARM64', 'AARCH64')
+    """Windows 和 macOS 电脑版需要（安卓版用系统 WebView 的 V8）。"""
+    return (os.name == 'nt' or sys.platform == 'darwin') and platform.machine().upper() in ('AMD64', 'X86_64', 'ARM64', 'AARCH64')
 
 
 def _opener(proxy=''):
