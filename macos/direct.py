@@ -12,6 +12,8 @@ class Cancelled(Exception):
 
 
 def validate_url(url):
+    if not isinstance(url, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        raise ValueError('仅支持普通 HTTP / HTTPS 链接（不含控制字符、用户名或密码）')
     u = urllib.parse.urlsplit(url)
     if u.scheme not in ('https', 'http') or not u.hostname or u.username or u.password:
         raise ValueError('仅支持普通 HTTP / HTTPS 链接（不含用户名或密码）')
@@ -55,7 +57,7 @@ def download(url, destination, progress=lambda done, total: None, cancelled=lamb
                 while True:
                     if cancelled():
                         raise Cancelled()
-                    chunk = response.read(256 * 1024)
+                    chunk = response.read(64 * 1024)
                     if not chunk:
                         break
                     f.write(chunk)

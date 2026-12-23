@@ -3,7 +3,7 @@
 Unofficial Apple Silicon adaptation of [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader).
 基于原版 v2.9.2，独立 macOS 前端；不是原作者发布的 macOS 版本。
 
-Upstream: tag `v2.9.2`, commit `3347acc56c25b237f0263e81448e91c920afc4c8`.
+Upstream: tag `v2.9.2` base, synced with `upstream/main` (`7d517bf`, including PRs #62–#65).
 Copyright (C) 2026 MoyerZhang-Claude. 本移植沿用 GPL-3.0（见 LICENSE），保留原作者署名。
 `app/` 是原项目 Python 桌面模块（包含本次修改）；原项目其他平台源码及历史可在上述原仓库获取。
 `macos/` 是本次新增的独立前端以及安装、诊断脚本。依赖在安装时由各自合法发行源取得，不随本包分发。
@@ -12,7 +12,7 @@ Copyright (C) 2026 MoyerZhang-Claude. 本移植沿用 GPL-3.0（见 LICENSE）�
 
 ## 首次安装（Apple Silicon）
 
-1. 检查终端运行 `uname -m` 输出为 arm64。
+1. 检查终端运行 `uname -m` 输出为 arm64，系统版本为 macOS 14.0 或更高（`PySide6-Essentials 6.12.0` 的 wheel 最低要求 macOS 14）。
 2. 如果已经安装 Homebrew，运行 `brew install python@3.12 ffmpeg deno`。
    若没有 Homebrew，请先从 https://brew.sh/ 了解并安装，或使用官方 Python 3.12/3.13 和原生 FFmpeg、Deno。
    不需要 Windows、Wine 或模拟器。
@@ -44,8 +44,8 @@ Copyright (C) 2026 MoyerZhang-Claude. 本移植沿用 GPL-3.0（见 LICENSE）�
 
 ## 开发状态与验证
 
-已在 Linux/Python 3.12 上执行离线 14 项回归测试（本地 HTTP 服务器、重定向、取消、截断、禁止覆盖、Darwin 平台模拟、Deno 安装和明文账号保存拒绝）。
-已通过 Python 编译检查、shell 语法检查。2026-12-20：一台 Apple Silicon Mac（macOS 26.5.1）完成安装；安装日志显示 arm64、Qt、yt-dlp、原版解析核心导入检查 PASS，依赖安装及 Info.plist 校验成功。项目维护者随后反馈基础功能测试均可用。尚未开展多机型、多站点、完整长时间下载回归，亦无 Intel Mac 验证。
+已在 Apple Silicon Mac（Python 3.12）及 CI 中覆盖离线测试（本地 HTTP 服务器、重定向、取消、截断、禁止覆盖、Darwin 平台模拟、`APPDATA` 测试隔离、`exe_name()` 统一、Deno 安装与 `0o755` 权限、无加密后端拒绝明文账号保存、Qt offscreen 启动冒烟）。
+已同步上游 PR #62–#65（统一 `exe_name()`、字体与钩子常量、fork R2 workflow 保护等），并在 GitHub Actions 中新增 macOS 检查任务。
 当前为公开测试候选版，不是稳定版。
 
 ## 从本 Fork 构建（供开发者）

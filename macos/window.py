@@ -1,11 +1,12 @@
 """Distinct native Qt frontend for the first Apple Silicon preview (GPL-3.0)."""
 from pathlib import Path
 import os
+import subprocess
 import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QAction, QKeySequence
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
@@ -13,6 +14,20 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHB
 from app import core, config
 from app.core.redaction import redact
 from macos import direct
+
+
+def _reveal_path(path, fallback_dir=''):
+    """在 Finder 中高亮选中已下载文件；文件不存在或非 macOS 时打开所在目录。"""
+    target = str(path or '')
+    if sys.platform == 'darwin' and target and os.path.exists(target):
+        try:
+            subprocess.Popen(['open', '-R', target])
+            return
+        except OSError:
+            pass
+    folder = str(Path(target).parent) if target else str(fallback_dir or '')
+    if folder:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
 
 def button(text, slot):
@@ -50,6 +65,7 @@ class Window(QMainWindow):
         self.manager = core.DownloadManager(lambda: self.settings, self.bridge.task.emit, lambda *_: None)
         self.task_rows = {}
         self.direct_rows = {}
+        self._direct_threads = []
         self.pending = 0
         self.closing = False
         self.bridge.result.connect(self.show_result)
@@ -230,8 +246,7 @@ class Window(QMainWindow):
             row = QHBoxLayout()
             pause = button('暂停', lambda: self.manager.pause(t))
             resume = button('继续 / 重试', lambda: self.manager.resume(t))
-            reveal = button('在 Finder 打开', lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(
-                str(Path(t.filepath).parent) if t.filepath else t.out_dir)))
+            reveal = button('在 Finder 打开', lambda: _reveal_path(t.filepath, t.out_dir))
             for b in (pause, resume, reveal):
                 row.addWidget(b)
             row.addStretch()
@@ -271,7 +286,7 @@ class Window(QMainWindow):
         box.addWidget(bar)
         box.addWidget(label)
         cancel = button('取消', stop.set)
-        reveal = button('在 Finder 打开', lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent))))
+        reveal = button('在 Finder 打开', lambda: _reveal_path(path, str(Path(path).parent)))
         reveal.setEnabled(False)
         box.addWidget(cancel)
         box.addWidget(reveal)
@@ -289,11 +304,17 @@ class Window(QMainWindow):
                 direct.download(url, path, report, stop.is_set)
             except direct.Cancelled:
                 self.bridge.direct_done.emit(token, '', '已取消')
+            except FileExistsError:
+                self.bridge.direct_done.emit(token, '', '目标文件已存在，未覆盖')
+            except ValueError as e:
+                self.bridge.direct_done.emit(token, '', '失败：' + str(e))
             except Exception as e:
                 self.bridge.direct_done.emit(token, '', '失败：' + type(e).__name__)
             else:
                 self.bridge.direct_done.emit(token, path, '已完成')
-        threading.Thread(target=work, daemon=False).start()
+        thread = threading.Thread(target=work, daemon=True)
+        self._direct_threads.append(thread)
+        thread.start()
 
     def direct_progress(self, token, done, total):
         bar, label, *_ = self.direct_rows[token]
@@ -330,6 +351,8 @@ class Window(QMainWindow):
         self.parser.slow.shutdown(wait=False, cancel_futures=True)
         for row in self.direct_rows.values():
             row[2].set()
+        for thread in self._direct_threads:
+            thread.join(timeout=max(0, deadline - time.monotonic()))
         event.accept()
 
 

@@ -125,3 +125,35 @@ jobs:
           python -m yt_dlp --version
       - name: 同一组补丁、直链、分片、片段、直播停止和离线测试
         run: python -X utf8 tools/release_check.py --bare 内核接口 核心离线测试
+
+  macos:
+    name: macOS 预览版（Apple Silicon）
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-macos.txt
+      - name: 安装依赖
+        run: python -X utf8 -m pip install -r requirements-macos.txt pyflakes==4.1.0
+      - name: 检查脚本语法与 Python 编译
+        run: |
+          bash -n "1-安装.command" "2-诊断.command" macos/1-install.command macos/2-diagnose.command
+          python -X utf8 -m compileall -q app macos tests tools
+          python -X utf8 -m pyflakes macos tests
+      - name: 检查 macOS 预览版离线测试与打包清单
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -X utf8 -m unittest discover -s tests -p test_macos_preview.py -v
+          tmp_zip="$(mktemp -u /tmp/linkdownloader-mac-XXXXXX).zip"
+          tmp_dir="$(mktemp -d /tmp/linkdownloader-mac-XXXXXX)"
+          trap 'rm -rf "$tmp_zip" "$tmp_dir"' EXIT
+          python -X utf8 macos/package_preview.py --output "$tmp_zip"
+          unzip -q "$tmp_zip" -d "$tmp_dir"
+          (cd "$tmp_dir"/LinkDownloader-Mac-* && shasum -a 256 -c SHA256SUMS.txt >/dev/null)
+      - name: 检查共用核心与审计用例
+        run: python -X utf8 tools/release_check.py --no-ffmpeg 两端一致性 没用到的变量和拼错的名字 按钮名 核心离线测试 软件更新测试 审计用例 内核接口

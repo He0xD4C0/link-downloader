@@ -15,8 +15,8 @@ echo 'No sudo, no operating-system security settings will be changed.'
 echo 'First time setup may take several minutes.'
 echo
 PY=''
-for candidate in /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 /usr/bin/python3; do
-  if [[ -x "$candidate" ]] && "$candidate" -c 'import platform,sys; assert platform.machine()=="arm64" and (3,12)<=sys.version_info[:2]<=(3,13)' >/dev/null 2>&1; then
+for candidate in /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.13 "$HOME/.local/bin/python3.12" "$HOME/.local/bin/python3.13" "$(command -v python3.12 || true)" "$(command -v python3.13 || true)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 /usr/bin/python3; do
+  if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" -c 'import platform,sys; assert platform.machine()=="arm64" and (3,12)<=sys.version_info[:2]<=(3,13)' >/dev/null 2>&1; then
     PY="$candidate"; break
   fi
 done
@@ -30,7 +30,13 @@ if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
   exit 1
 fi
 "$PY" -c 'import subprocess,shutil; p=shutil.which("ffmpeg"); assert p; subprocess.run([p,"-version"],check=True,stdout=subprocess.DEVNULL)'
-if ! command -v deno >/dev/null; then echo 'Optional: brew install deno (YouTube needs JS; upstream can download a verified runtime on demand).'; fi
+if ! command -v deno >/dev/null; then
+  if command -v node >/dev/null || command -v bun >/dev/null; then
+    echo 'Note: Deno not found, but Node/Bun is available for YouTube JS challenges.'
+  else
+    echo 'Optional: brew install deno (YouTube needs JS; upstream can download a verified runtime on demand).'
+  fi
+fi
 DEST="$HOME/Library/Application Support/LinkDownloader Mac"
 APPS="$HOME/Applications"
 APP="$APPS/LinkDownloader Mac.app"
@@ -41,6 +47,10 @@ if [[ -e "$APP" || -L "$APP" ]]; then
 fi
 read -r -p 'Install this preview now? [y/N] ' answer
 [[ "$answer" == y || "$answer" == Y ]] || exit 0
+if [[ ! -f SHA256SUMS.txt ]]; then
+  echo 'SHA256SUMS.txt is missing. Please download and extract the release preview ZIP (not GitHub Source code ZIP), or build it with: python3 macos/package_preview.py'
+  exit 1
+fi
 echo 'Checking package integrity…'
 /usr/bin/shasum -a 256 -c SHA256SUMS.txt >/dev/null
 mkdir -p "$DEST/versions" "$APPS"
@@ -83,7 +93,7 @@ cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

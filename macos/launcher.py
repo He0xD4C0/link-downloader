@@ -13,7 +13,9 @@ def main():
     from macos.window import run
     import fcntl
     # Folder is private to this unofficial port. Use a kernel-released single-instance lock.
-    with open(Path(DATA) / 'app.lock', 'a') as lock:
+    data_dir = Path(DATA)
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(data_dir / 'app.lock', 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
