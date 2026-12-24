@@ -137,6 +137,10 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements-macos.txt
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: pan/go.mod
+          cache-dependency-path: pan/go.sum
       - name: 安装依赖
         run: python -X utf8 -m pip install -r requirements-macos.txt pyflakes==4.1.0
       - name: 检查脚本语法与 Python 编译
@@ -152,7 +156,7 @@ jobs:
       - name: 编译网盘引擎并打包 LinkDownloader.app
         run: |
           python -X utf8 -m pip install pyinstaller==6.22.3
-          GOARCH=arm64 GOOS=darwin go build -tags nowebtorrent,purego_utp,nosqlite -trimpath -ldflags "-s -w" -o pan/bin/pan-engine ./cmd/pan-engine
+          (cd pan && GOARCH=arm64 GOOS=darwin go build -tags nowebtorrent,purego_utp,nosqlite -trimpath -ldflags "-s -w" -o bin/pan-engine ./cmd/pan-engine)
           python -X utf8 -m PyInstaller build_macos.spec --noconfirm --clean
           test -x dist/LinkDownloader.app/Contents/MacOS/LinkDownloader
           plutil -lint dist/LinkDownloader.app/Contents/Info.plist
