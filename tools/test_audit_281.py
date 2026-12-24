@@ -608,6 +608,9 @@ class OwnershipTest(Case):
 
     def own_queue(self):
         """上传队列、「已上传」的记录写到这条测试自己的文件夹里"""
+        if sys.platform == 'darwin' and not secure_store.available():
+            # macOS 预览版默认拒绝无后端的明文落盘；队列归属用例用测试后端模拟已加密存储
+            self.swap(secure_store, _backend=(lambda b: b[::-1], lambda b: b[::-1]))
         self.swap(gdrive, QUEUE_PATH=str(self.d / 'jobs.json'), UPLOADED_PATH=str(self.d / 'done.json'))
 
     def drive(self, upload):

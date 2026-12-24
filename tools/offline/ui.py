@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import sys
 import tempfile
 import types
 import unittest
@@ -1166,8 +1167,9 @@ class NeutralHooksTest(unittest.TestCase):
 
     def test_danmaku_default_font(self):
         from app import danmaku
-        self.assertEqual(danmaku.DEFAULT_FONT, 'Microsoft YaHei')
-        self.assertIn('Style: Danmaku,Microsoft YaHei,', danmaku.to_ass([]))
+        expected = 'PingFang SC' if sys.platform == 'darwin' else 'Microsoft YaHei'
+        self.assertEqual(danmaku.DEFAULT_FONT, expected)
+        self.assertIn(f'Style: Danmaku,{expected},', danmaku.to_ass([]))
         with patch.object(danmaku, 'DEFAULT_FONT', 'CustomCJK'):
             self.assertIn('Style: Danmaku,CustomCJK,', danmaku.to_ass([]))
             self.assertIn('Style: Danmaku,ExplicitFont,', danmaku.to_ass([], font='ExplicitFont'))
@@ -1178,8 +1180,10 @@ class NeutralHooksTest(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         from app import theme
         QApplication.instance() or QApplication([])
-        self.assertEqual(theme.DEFAULT_SANS, 'Microsoft YaHei UI')
-        self.assertEqual(theme.MONO, 'Consolas')
+        expected_sans = 'PingFang SC' if sys.platform == 'darwin' else 'Microsoft YaHei UI'
+        expected_mono = 'Menlo' if sys.platform == 'darwin' else 'Consolas'
+        self.assertEqual(theme.DEFAULT_SANS, expected_sans)
+        self.assertEqual(theme.MONO, expected_mono)
         with patch.object(theme, 'MONO', 'TestMono'), patch.object(theme, 'SANS', 'TestSans'):
             self.assertIn('font-family: TestMono, "TestSans";', theme.stylesheet())
 
@@ -1219,12 +1223,22 @@ class NeutralHooksTest(unittest.TestCase):
             return Mock(returncode=0)
 
         with patch.object(browser.subprocess, 'run', fake_run):
-            browser._kill_pid(123)
-            browser._kill_pid(456, force=True)
-        self.assertEqual([c[0] for c in calls], [
-            ['taskkill', '/PID', '123'],
-            ['taskkill', '/F', '/T', '/PID', '456'],
-        ])
+            if sys.platform != 'win32':
+                import signal
+                killed = []
+                with patch.object(browser.os, 'kill', side_effect=lambda pid, sig: killed.append((pid, sig))), \
+                        patch.object(browser.sysplat, 'kill_tree', side_effect=lambda pid: killed.append(('tree', pid))) as kt:
+                    browser._kill_pid(123)
+                    browser._kill_pid(456, force=True)
+                self.assertEqual(killed, [(123, signal.SIGTERM), ('tree', 456)])
+                kt.assert_called_once_with(456)
+            else:
+                browser._kill_pid(123)
+                browser._kill_pid(456, force=True)
+                self.assertEqual([c[0] for c in calls], [
+                    ['taskkill', '/PID', '123'],
+                    ['taskkill', '/F', '/T', '/PID', '456'],
+                ])
 
         killed = []
         b = object.__new__(browser.Browser)

@@ -125,3 +125,42 @@ jobs:
           python -m yt_dlp --version
       - name: 同一组补丁、直链、分片、片段、直播停止和离线测试
         run: python -X utf8 tools/release_check.py --bare 内核接口 核心离线测试
+
+  macos:
+    name: macOS 预览版（Apple Silicon）
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-macos.txt
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: pan/go.mod
+          cache-dependency-path: pan/go.sum
+      - name: 安装依赖
+        run: python -X utf8 -m pip install -r requirements-macos.txt pyflakes==4.1.0
+      - name: 检查脚本语法与 Python 编译
+        run: |
+          bash -n "打包-mac.sh"
+          python -X utf8 -m compileall -q app tests tools main.py
+          python -X utf8 -m pyflakes app tests tools main.py
+      - name: 检查 macOS 适配与完整 GUI 离线测试
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -X utf8 -m unittest discover -s tests -p test_macos.py -v
+      - name: 编译网盘引擎并打包 LinkDownloader.app
+        run: |
+          python -X utf8 -m pip install pyinstaller==6.22.3
+          (cd pan && GOARCH=arm64 GOOS=darwin go build -tags nowebtorrent,purego_utp,nosqlite -trimpath -ldflags "-s -w" -o bin/pan-engine ./cmd/pan-engine)
+          python -X utf8 -m PyInstaller build_macos.spec --noconfirm --clean
+          test -x dist/LinkDownloader.app/Contents/MacOS/LinkDownloader
+          plutil -lint dist/LinkDownloader.app/Contents/Info.plist
+          codesign --force --deep --sign - dist/LinkDownloader.app
+          open -Ra "dist/LinkDownloader.app" 2>/dev/null || true
+      - name: 检查共用核心与审计用例
+        run: python -X utf8 tools/release_check.py --no-ffmpeg 两端一致性 没用到的变量和拼错的名字 按钮名 核心离线测试 软件更新测试 审计用例 内核接口

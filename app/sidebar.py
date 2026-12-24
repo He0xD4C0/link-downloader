@@ -4,7 +4,7 @@ import time
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout
-from . import APP_NAME, avatar, icons, ui
+from . import APP_NAME, avatar, icons, sysplat, ui
 from .history import PAN, VIDEO
 from .theme import c
 from .titlebar import TITLE_H
@@ -303,7 +303,7 @@ class SidebarMixin:
 
     def _open_recent(self, h):
         if h['filepath'] and os.path.exists(h['filepath']):
-            os.startfile(h['filepath'])
+            sysplat.open_path(h['filepath'])
         else:
             self.notify('文件已被移动或删除，可以右键「重新解析」再下载一次', 'error')
 

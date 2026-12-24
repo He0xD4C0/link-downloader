@@ -67,11 +67,12 @@ def rich(text):
 
 def installed_copy():
     """是不是用安装包装的（程序文件夹里有卸载程序）：只有这种才能用新的安装包直接升级。"""
-    return bool(getattr(sys, 'frozen', False)) and os.path.exists(os.path.join(ROOT, 'unins000.exe'))
+    return (sys.platform == 'win32' and bool(getattr(sys, 'frozen', False))
+            and os.path.exists(os.path.join(ROOT, 'unins000.exe')))
 
 
 def can_install(rel):
-    return bool(installed_copy() and rel.get('digest') and rel.get('download')
+    return bool(sys.platform == 'win32' and installed_copy() and rel.get('digest') and rel.get('download')
                 and (rel.get('name') or '').endswith('-setup.exe'))
 
 
@@ -92,6 +93,8 @@ def clean_downloads():
 
 def run_installer(path):
     """启动安装程序（它不跟着软件一起退出）。/SILENT：不用再点一遍「下一步」，只显示安装进度，装完自动打开新版。"""
+    if sys.platform != 'win32':
+        raise OSError('当前平台不支持运行 Windows 安装程序')
     with proc_job.detached():
         try:
             subprocess.Popen([path, '/SILENT', '/NORESTART'], close_fds=True,

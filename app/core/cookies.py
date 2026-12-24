@@ -1,5 +1,6 @@
 """登录文件与浏览器的 Cookie。"""
 import os
+import sys
 import threading
 import time
 from .. import bilibili, secure_store, core
@@ -69,6 +70,8 @@ def _encrypt_plain_cookies():
 def folder_cookies():
     """cookies 文件夹里保存的网站登录信息（加密的 .bin：内置浏览器登录的、导入的 cookies.txt）和 B站扫码登录都自动生效。
     只解密到内存里。浏览器登录得到的（文件名就是网站域名）比手动导入的新，后加载、同名时以它为准。"""
+    if sys.platform == 'darwin' and not secure_store.available():
+        return []   # macOS beta intentionally disables account storage and import without an encrypted backend
     cookies = list(bilibili.load_cookies())     # B站扫码登录（保存在用户数据目录）
     _encrypt_plain_cookies()
     for name in cookie_file_names():

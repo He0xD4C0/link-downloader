@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from PySide6.QtWidgets import QSystemTrayIcon
-from . import APP_VERSION, core, core_update, proc_job, runtime_update, ui
+from . import APP_VERSION, core, core_update, proc_job, runtime_update, sysplat, ui
 
 log = logging.getLogger('app')
 
@@ -174,7 +174,7 @@ class UpdateMixin:
             if clean:
                 update_ui.clean_downloads()
             try:
-                rel = app_update.check('windows', proxy=proxy)
+                rel = app_update.check(app_update.current_platform(), proxy=proxy)
             except Exception as e:  # noqa: BLE001
                 self.bridge.log.emit('info', f'检查软件新版本失败：{e}')
                 return
@@ -230,5 +230,7 @@ class UpdateMixin:
         self._quit()
 
     def _tray_message(self, title, text, icon=QSystemTrayIcon.Information):
+        if sysplat.IS_MAC and sysplat.notify(title, text):
+            return
         if self.tray:
             self.tray.showMessage(title, text, icon, 5000)
