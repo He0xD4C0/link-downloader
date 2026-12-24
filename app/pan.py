@@ -32,6 +32,25 @@ DATA_DIR = os.path.join(USER_DIR, 'pan')
 OLD_PANDL_DIR = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'PanDL')
 extra_env = None            # 可选：callable() -> dict，启动网盘引擎时合并进子进程环境变量
 
+
+def _darwin_pan_env():
+    """macOS 没有 DPAPI：生成一份 32 字节的网盘账号密钥，用系统钥匙串加密保存，启动引擎时通过环境变量传入。"""
+    if sys.platform != 'darwin':
+        return None
+    from . import secure_store
+    if not secure_store.available():
+        return None
+    path = os.path.join(DATA_DIR, 'engine_key.bin')
+    raw = secure_store.read(path)
+    if not raw or len(raw) != 32:
+        raw = os.urandom(32)
+        secure_store.write(path, raw)
+    return {'PAN_ENGINE_KEY': raw.hex()}
+
+
+if sys.platform == 'darwin':
+    extra_env = _darwin_pan_env
+
 # 平台 ID → 名称（顺序就是界面里的顺序）
 PROVIDERS = {'baidu': '百度网盘', 'quark': '夸克网盘', 'pan123': '123云盘', 'mega': 'Mega',
              'pikpak': 'PikPak',            # 2.8.0：图片、音频、短视频不用登录，别的登录后先转存再下

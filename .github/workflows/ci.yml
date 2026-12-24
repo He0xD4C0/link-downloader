@@ -141,19 +141,22 @@ jobs:
         run: python -X utf8 -m pip install -r requirements-macos.txt pyflakes==4.1.0
       - name: 检查脚本语法与 Python 编译
         run: |
-          bash -n "1-安装.command" "2-诊断.command" macos/1-install.command macos/2-diagnose.command
-          python -X utf8 -m compileall -q app macos tests tools
-          python -X utf8 -m pyflakes macos tests
-      - name: 检查 macOS 预览版离线测试与打包清单
+          bash -n "打包-mac.sh"
+          python -X utf8 -m compileall -q app tests tools main.py
+          python -X utf8 -m pyflakes app tests tools main.py
+      - name: 检查 macOS 适配与完整 GUI 离线测试
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          python -X utf8 -m unittest discover -s tests -p test_macos_preview.py -v
-          tmp_zip="$(mktemp -u /tmp/linkdownloader-mac-XXXXXX).zip"
-          tmp_dir="$(mktemp -d /tmp/linkdownloader-mac-XXXXXX)"
-          trap 'rm -rf "$tmp_zip" "$tmp_dir"' EXIT
-          python -X utf8 macos/package_preview.py --output "$tmp_zip"
-          unzip -q "$tmp_zip" -d "$tmp_dir"
-          (cd "$tmp_dir"/LinkDownloader-Mac-* && shasum -a 256 -c SHA256SUMS.txt >/dev/null)
+          python -X utf8 -m unittest discover -s tests -p test_macos.py -v
+      - name: 编译网盘引擎并打包 LinkDownloader.app
+        run: |
+          python -X utf8 -m pip install pyinstaller==6.22.3
+          GOARCH=arm64 GOOS=darwin go build -tags nowebtorrent,purego_utp,nosqlite -trimpath -ldflags "-s -w" -o pan/bin/pan-engine ./cmd/pan-engine
+          python -X utf8 -m PyInstaller build_macos.spec --noconfirm --clean
+          test -x dist/LinkDownloader.app/Contents/MacOS/LinkDownloader
+          plutil -lint dist/LinkDownloader.app/Contents/Info.plist
+          codesign --force --deep --sign - dist/LinkDownloader.app
+          open -Ra "dist/LinkDownloader.app" 2>/dev/null || true
       - name: 检查共用核心与审计用例
         run: python -X utf8 tools/release_check.py --no-ffmpeg 两端一致性 没用到的变量和拼错的名字 按钮名 核心离线测试 软件更新测试 审计用例 内核接口

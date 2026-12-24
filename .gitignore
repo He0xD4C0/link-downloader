@@ -35,6 +35,7 @@ local.properties
 /dist/
 /build/
 /build_single_instance/
+/pan/bin/
 /ffmpeg/
 *.apk
 *.aab

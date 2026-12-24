@@ -1,13 +1,19 @@
 # LinkDownloader Mac · Apple Silicon
 
-> **非官方 macOS 移植开发预览**（基于上游 v2.9.2）。已完成首台 Apple Silicon Mac 的安装及维护者基础测试反馈；仍为预览版，不是稳定版。
+> **非官方 macOS 完整桌面端适配**（基于上游 `main` / v2.9.2）。产物为自包含的 `LinkDownloader.app`，直接运行上游完整界面与功能。
 
-- **[下载 Preview 1 安装包](https://github.com/JasonJSL302/LinkDownloader-Mac/releases/download/v2.9.2-mac-preview.1/LinkDownloader-Mac-2.9.2-preview1.zip)** · [发布说明](https://github.com/JasonJSL302/LinkDownloader-Mac/releases/tag/v2.9.2-mac-preview.1)
-- [macOS 安装说明、支持范围与测试计划](README-MAC.md)
+- [macOS 构建、安装与适配说明](README-MAC.md)
 - [上游原项目](https://github.com/MoyerZhang-Claude/link-downloader)
 - GPL-3.0，保留原作者署名和许可。仅处理依法拥有权利或已获明确授权的内容。
 
-Mac 版目前提供独立的 Qt 前端，接入原版视频解析核心，支持普通 HTTP(S) 文件直链。网盘分享解析、登录、BT、Telegram 等暂未移植。
+macOS 版与上游共用完整 `app/` 桌面界面：视频与图集解析、字幕/弹幕、评论、历史/已下载库、设置、B站与网站登录（Keychain 加密）、内置浏览器登录/嗅探、百度/夸克/123/Mega/PikPak 网盘、BT、Telegram 及 Google Drive 备份。构建与安装：
+
+```bash
+.venv/bin/python -m pip install -r requirements-macos.txt
+./打包-mac.sh
+```
+
+脚本生成 `dist/LinkDownloader.app` 并默认安装到 `/Applications/LinkDownloader.app`（同时生成 DMG）。
 
 ## 原版项目说明（以下为上游 Windows / Android 文档）
 

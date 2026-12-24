@@ -3,7 +3,7 @@ import os
 from PySide6.QtCore import QPoint, QRectF, Qt
 from PySide6.QtGui import QGuiApplication, QPainter
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QVBoxLayout, QWidget
-from . import core
+from . import core, sysplat
 from .history import PAN
 from .theme import c
 from .ui import IconButton, PlatformTag
@@ -56,7 +56,7 @@ class HistoryRow(QWidget):
         oh.setContentsMargins(0, 0, 0, 0)
         oh.setSpacing(2)
         for icon, tip, slot, ok in (
-                ('play_circle', '打开', lambda: os.startfile(h['filepath']), exists),
+                ('play_circle', '打开', lambda: sysplat.open_path(h['filepath']), exists),
                 ('folder', '打开所在文件夹', lambda: reveal_in_explorer(h['filepath']), exists),
                 ('refresh', '重新解析', lambda: win._reparse_url(h['url']), True),
                 ('trash', '删除这条记录（不删文件）', lambda: win._delete_history(h['id']), True),
@@ -84,7 +84,7 @@ class HistoryRow(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         if self.exists:
-            os.startfile(self.h['filepath'])
+            sysplat.open_path(self.h['filepath'])
 
     def paintEvent(self, e):
         if self.underMouse():

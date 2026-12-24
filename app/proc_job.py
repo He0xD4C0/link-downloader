@@ -13,12 +13,15 @@ Windows 上父进程退出不会带走子进程：退出软件时如果正在合
 顺便：干重活的后台子进程（ffmpeg / ffprobe：合并音视频、转音频格式、嵌封面、生成弹幕版；网盘引擎：下载、校验大文件）
 用「低于正常」优先级启动（1-11，有用户反馈下载时电脑卡顿）。电脑空闲时速度不受影响，用户在用别的程序时让着它们。
 """
+import atexit
 import logging
 import ctypes
 import os
+import signal
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from ctypes import wintypes
 
@@ -26,6 +29,8 @@ from . import ffmpeg_runner
 
 _job = None
 _local = threading.local()
+_children = set()          # macOS / Linux：开过的子进程 pid（各自一个进程组）
+_posix_installed = False
 
 _KILL_ON_JOB_CLOSE = 0x2000
 _EXTENDED_LIMIT_INFORMATION = 9
@@ -77,12 +82,12 @@ class _ExtendedLimits(ctypes.Structure):
 
 
 def install():
-    """程序启动时调用一次。返回是否生效（不是 Windows、或系统不允许时返回 False，软件照常运行）。"""
+    """程序启动时调用一次。返回是否生效（系统不允许时返回 False，软件照常运行）。"""
     global _job
     if _job is not None:
         return True
     if sys.platform != 'win32':
-        return False
+        return _install_posix()
     try:
         k32 = ctypes.WinDLL('kernel32', use_last_error=True)
         k32.CreateJobObjectW.restype = wintypes.HANDLE
@@ -121,6 +126,82 @@ def install():
 
     subprocess.Popen.__init__ = init
     return True
+
+
+def _install_posix():
+    """macOS / Linux：每个子进程自己一个进程组，退出时整组结束。"""
+    global _posix_installed
+    if _posix_installed:
+        return True
+    original = subprocess.Popen.__init__
+
+    def init(self, *args, **kwargs):
+        if not getattr(_local, 'detached', 0):
+            if not kwargs.get('start_new_session') and not kwargs.get('preexec_fn'):
+                kwargs['start_new_session'] = True
+        original(self, *args, **kwargs)
+        if getattr(_local, 'detached', 0) or not self.pid:
+            return
+        _children.add(self.pid)
+
+    subprocess.Popen.__init__ = init
+    _posix_installed = True
+    atexit.register(_kill_children)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            old = signal.getsignal(sig)
+
+            def handler(signum, frame, _old=old):
+                _kill_children()
+                if callable(_old):
+                    _old(signum, frame)
+                else:
+                    signal.signal(signum, signal.SIG_DFL)
+                    os.kill(os.getpid(), signum)
+
+            signal.signal(sig, handler)
+        except (OSError, ValueError, AttributeError):
+            pass
+    return True
+
+
+def _signal_pid(pid, sig):
+    try:
+        pgid = os.getpgid(pid)
+        if pgid == pid:
+            os.killpg(pgid, sig)
+        else:
+            os.kill(pid, sig)
+        return True
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _kill_children():
+    """把开过的子进程（整组）结束掉：先好好说，1 秒后强制。"""
+    pids = list(_children)
+    _children.clear()
+    if not pids:
+        return
+    for pid in pids:
+        _signal_pid(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        if not any(_alive(pid) for pid in pids):
+            return
+        time.sleep(0.05)
+    for pid in pids:
+        _signal_pid(pid, signal.SIGKILL)
 
 
 def free_children():

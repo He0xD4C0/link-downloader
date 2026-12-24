@@ -2,11 +2,13 @@
 
 B站登录、网站 Cookie 这类能直接当成账号用的东西不落明文：
 - Windows：用系统的 DPAPI 加密，只有当前 Windows 用户能解开（和谷歌云盘令牌、网盘账号同一种做法）。
+- macOS：系统钥匙串（Keychain），见 keychain_mac.py；本模块 import 时自动装好。
 - 安卓：android_bridge 启动时用 set_backend() 装上 Kotlin 端的加解密（密钥在 Android Keystore 里，导不出来）。
-文件格式：4 字节标记 + 密文。读出来只放在内存里，不写临时文件。
+文件格式：4 字节标记 + 密文（macOS 上是标记 + 钥匙串物品引用）。读出来只放在内存里，不写临时文件。
 """
 import ctypes
 import http.cookiejar
+import inspect
 import json
 import os
 import sys
@@ -17,14 +19,81 @@ from . import fsutil
 MAGIC = b'VDS1'             # 加密的
 MAGIC_PLAIN = b'VDS0'       # 这个平台没有可用的加密（只在开发环境里出现）
 
-_backend = None             # (加密函数, 解密函数)：bytes -> bytes
+_backend = None             # (加密函数, 解密函数)：bytes (+ 标识) -> bytes
+_backend_name = ''
 _lock = threading.Lock()
 
 
-def set_backend(protect_fn, unprotect_fn):
-    """安卓：换成 Keystore 的加解密。"""
-    global _backend
-    _backend = (protect_fn, unprotect_fn)
+def _takes_ident(fn):
+    try:
+        return len(inspect.signature(fn).parameters) >= 2
+    except (TypeError, ValueError):
+        return False
+
+
+def set_backend(protect_fn, unprotect_fn, name=''):
+    """换掉加解密实现（安卓：Keystore；macOS：钥匙串）。
+
+    protect_fn / unprotect_fn 可以只收 (数据) 一个参数（安卓端就是这样），
+    也可以收 (数据, 标识) 两个参数（标识是文件路径 / 配置项，钥匙串要按文件分开存）。
+    """
+    global _backend, _backend_name
+    if protect_fn is None:
+        _backend = None
+        _backend_name = ''
+        return
+    pi, ui = _takes_ident(protect_fn), _takes_ident(unprotect_fn)
+    _backend = ((lambda d, i='': protect_fn(d, i)) if pi else (lambda d, i='': protect_fn(d)),
+                (lambda b, i='': unprotect_fn(b, i)) if ui else (lambda b, i='': unprotect_fn(b)))
+    _backend_name = name
+
+
+def _call_backend(fn, data, ident):
+    """兼容直接替换 _backend 的 1 参数函数和带标识的 2 参数函数。"""
+    try:
+        if len(inspect.signature(fn).parameters) >= 2:
+            return fn(data, ident)
+    except (TypeError, ValueError):
+        pass
+    return fn(data)
+
+
+def backend_name():
+    """现在用的是什么加密：'Windows DPAPI' / 'macOS 钥匙串' / 'Android Keystore' / ''。"""
+    if _backend:
+        return _backend_name or '系统加密'
+    return 'Windows DPAPI' if os.name == 'nt' else ''
+
+
+def _install_platform_backend():
+    if sys.platform != 'darwin':
+        return
+    try:
+        from . import keychain_mac
+        if keychain_mac.available():
+            set_backend(keychain_mac.protect, keychain_mac.unprotect, 'macOS 钥匙串')
+    except Exception:  # noqa: BLE001 - 钥匙串不可用时保持 fail-closed
+        pass
+
+
+def _forget_platform_path(path):
+    if sys.platform != 'darwin':
+        return
+    try:
+        from . import keychain_mac
+        if not keychain_mac.available():
+            return
+        try:
+            with open(path, 'rb') as f:
+                old_blob = f.read()
+        except OSError:
+            old_blob = None
+        if old_blob and old_blob.startswith(MAGIC + b'VDSK'):
+            keychain_mac.forget_blob(old_blob)
+        else:
+            keychain_mac.forget(path)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---------------------------------------------------------------- DPAPI（只有当前 Windows 用户能解开）
@@ -49,30 +118,30 @@ def dpapi(data, protect):
 
 
 def available():
-    """这台设备能不能真的加密（安卓装了 Keystore 后端，或者是 Windows）"""
+    """这台设备能不能真的加密（安卓装了 Keystore 后端、macOS 有钥匙串、或者是 Windows）"""
     return bool(_backend) or os.name == 'nt'
 
 
-def protect(data):
+def protect(data, ident=''):
     if _backend:
-        return MAGIC + _backend[0](data)
+        return MAGIC + _call_backend(_backend[0], data, ident)
     if os.name == 'nt':
         return MAGIC + dpapi(data, True)
     if sys.platform == 'darwin':
-        raise OSError('Mac beta: encrypted account storage not implemented; refusing plaintext')
+        raise OSError('macOS 钥匙串不可用，已拒绝明文保存登录信息')
     return MAGIC_PLAIN + data
 
 
-def unprotect(blob):
+def unprotect(blob, ident=''):
     head, body = blob[:4], blob[4:]
     if head == MAGIC_PLAIN:
         if sys.platform == 'darwin':
-            raise OSError('Mac beta: plaintext account import disabled')
+            raise OSError('macOS 不允许读取明文登录信息')
         return body
     if head != MAGIC:
         raise ValueError('不是加密的登录信息文件')
     if _backend:
-        return _backend[1](body)
+        return _call_backend(_backend[1], body, ident)
     if os.name == 'nt':
         return dpapi(body, False)
     raise OSError('这台设备解不开这个文件')
@@ -81,10 +150,24 @@ def unprotect(blob):
 # ---------------------------------------------------------------- 文件
 def write(path, data):
     """加密后写入（先写临时文件再替换，写到一半断电也不会坏）。"""
-    blob = protect(data)
+    old_blob = None
+    try:
+        if os.path.exists(path):
+            with open(path, 'rb') as f:
+                old_blob = f.read()
+    except OSError:
+        pass
+    blob = protect(data, path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with _lock, fsutil.atomic_writer(path, binary=True) as f:
         f.write(blob)
+    if old_blob and old_blob != blob and sys.platform == 'darwin':
+        try:
+            from . import keychain_mac
+            if keychain_mac.available() and old_blob.startswith(MAGIC + b'VDSK'):
+                keychain_mac.forget_blob(old_blob)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def read(path):
@@ -92,7 +175,7 @@ def read(path):
     try:
         with open(path, 'rb') as f:
             blob = f.read()
-        return unprotect(blob)
+        return unprotect(blob, path)
     except (OSError, ValueError):
         return None
 
@@ -112,6 +195,7 @@ def read_json(path, default=None):
 
 
 def remove(path):
+    _forget_platform_path(path)
     for p in (path, path + '.tmp'):
         try:
             os.remove(p)
@@ -214,3 +298,7 @@ def import_plain_cookies(txt_path, bin_path):
     except OSError:
         pass
     return len(cookies)
+
+
+# macOS：import 时就接好钥匙串（安卓那边的 android_bridge 会再覆盖一次）
+_install_platform_backend()

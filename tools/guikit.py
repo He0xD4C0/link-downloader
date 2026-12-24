@@ -87,7 +87,7 @@ if HAVE_QT:
 
     from app import (
         app_update, bili_lists, bilibili, browser, collection, comments, core, core_update, explain, gui, library_ui,
-        page_sniff, pan, pan_ui, runtime_update, sniffer, titlebar, ui,
+        page_sniff, pan, pan_ui, runtime_update, sniffer, sysplat, titlebar, ui,
     )
 
 
@@ -285,7 +285,10 @@ def guard():
         # 开程序：换 __init__，不换整个类（yt_dlp 会继承它）。QProcess 是另一条路（设置里更新内核用它跑 pip）
         (subprocess.Popen, '__init__', deny('想开程序', lambda _self, args=(), *_a, **_k: args)),
         (QProcess, 'start', deny('想开程序', lambda *a: a[1:])),
-        (os, 'startfile', opened('startfile')), (QDesktopServices, 'openUrl', opened('openUrl')),
+        (QDesktopServices, 'openUrl', opened('openUrl')),
+        *([(os, 'startfile', opened('startfile'))] if hasattr(os, 'startfile') else []),
+        (sysplat, 'open_path', opened('startfile')),
+        (sysplat, 'reveal_path', opened('reveal')),
         # 各页和控件也会直接导入这个函数，逐处替换，真正的进程启动仍由上面拦截。
         *((mod, 'reveal_in_explorer', opened('reveal')) for mod in app_modules().values()
           if vars(mod).get('reveal_in_explorer') is gui.reveal_in_explorer),

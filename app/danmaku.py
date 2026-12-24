@@ -3,13 +3,14 @@
 生成的 .ass 与视频同名放在一起，PotPlayer、MPC-HC、VLC、mpv 等播放器会自动加载，离线观看也有弹幕。
 """
 import re
+import sys
 import xml.etree.ElementTree as ET
 
 SCROLL_SECONDS = 8.0      # 滚动弹幕从右到左用时
 FIXED_SECONDS = 4.0       # 顶部/底部弹幕停留时间
 AREA = 75                 # 弹幕显示范围：画面高度的百分之几。默认 3/4，留出下面的字幕区域（设置里可以改）
 OPACITY = 0.82
-DEFAULT_FONT = 'Microsoft YaHei'
+DEFAULT_FONT = 'PingFang SC' if sys.platform == 'darwin' else 'Microsoft YaHei'
 
 
 def _ass_time(t):

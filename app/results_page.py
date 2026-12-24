@@ -7,7 +7,7 @@ import shiboken6
 from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QActionGroup, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
-from . import collection, comments, logsafe, explain, bilibili, core, greetings, icons, pan, ui
+from . import collection, comments, logsafe, explain, bilibili, core, greetings, icons, pan, sysplat, ui
 from .core import direct_media
 from .episode_dialog import EpisodeDialog
 from .history import VIDEO, video_key
@@ -1194,7 +1194,7 @@ class ResultsPage:
                         f'{when} 下载的：{os.path.basename(recs[0]["filepath"])}',
                         (('取消', None, ''), ('重新下载', 'again', ''), ('打开已有文件', 'open', 'primary')), width=520)
         if choice == 'open':
-            os.startfile(recs[0]['filepath'])
+            sysplat.open_path(recs[0]['filepath'])
         return True if choice == 'again' else None
 
     def _download_section(self, token):

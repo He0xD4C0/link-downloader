@@ -1,73 +1,69 @@
-# LinkDownloader Mac — Preview 1 / 2.9.2
+# LinkDownloader Mac
 
-Unofficial Apple Silicon adaptation of [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader).
-基于原版 v2.9.2，独立 macOS 前端；不是原作者发布的 macOS 版本。
+Unofficial Apple Silicon macOS adaptation of [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) (GPL-3.0).
+基于上游 `main`（含 PR #62–#65 的跨平台标准化）的完整桌面端移植，**不是精简预览窗口**：macOS 上直接运行完整的上游 `app/gui.py` 界面与功能。
 
-Upstream: tag `v2.9.2` base, synced with `upstream/main` (`7d517bf`, including PRs #62–#65).
-Copyright (C) 2026 MoyerZhang-Claude. 本移植沿用 GPL-3.0（见 LICENSE），保留原作者署名。
-`app/` 是原项目 Python 桌面模块（包含本次修改）；原项目其他平台源码及历史可在上述原仓库获取。
-`macos/` 是本次新增的独立前端以及安装、诊断脚本。依赖在安装时由各自合法发行源取得，不随本包分发。
-`notices/` 保留原项目共用许可清单（其中含本首版不使用的部件），实际安装依赖见 requirements-macos.txt。
-本工具仅用于依法拥有权利或获得明确授权的内容，不提供 DRM 或权限限制的绕过功能。
+- 全量功能：视频 / 图集解析下载（B站、YouTube、X、抖音等）、字幕/弹幕、评论抓取、历史与已下载库、设置、B站与网站登录、内置浏览器登录 / 嗅探、网盘与 BT / Telegram 引擎、Google Drive 备份。
+- macOS 平台适配集中在新模块：
+  - `app/sysplat.py`：数据目录、`open` / `open -R`、废纸篓、系统通知、进程树结束、快捷键显示与 macOS 字体回退。
+  - `app/keychain_mac.py` + `app/secure_store.py`：所有登录信息 / Cookie / 网盘账号密钥使用系统钥匙串（Keychain）加密，磁盘不落明文。
+  - `app/single_instance.py`：`flock` 单实例锁 + 本地 TCP 唤醒窗口。
+  - `app/proc_job.py`：POSIX 进程组，退出时清理 ffmpeg / 网盘引擎 / 浏览器子进程。
+  - `app/browser.py`：支持 `/Applications` / `~/Applications` 中的 Edge / Chrome / Brave。
+  - `app/pan.py`：自动生成 32 字节网盘账号密钥并写入钥匙串，启动 `pan-engine` 时通过 `PAN_ENGINE_KEY` 传入。
+  - `app/gui.py` / `app/hotkey.py` / `app/theme.py` / `app/danmaku.py`：macOS 原生菜单栏、⌘ 快捷键、Carbon 全局快捷键、苹方字体、Finder 定位。
+  - `app/config.py` / `app/runtime_update.py`：`~/Library/Application Support/VideoDownloader` 数据目录（仍尊重 `APPDATA` / `VD_DATA_DIR` 测试覆盖）、Homebrew FFmpeg 查找、Darwin Deno 资产下载与 `0o755` 权限。
 
-## 首次安装（Apple Silicon）
+## 构建与安装（Apple Silicon）
 
-1. 检查终端运行 `uname -m` 输出为 arm64，系统版本为 macOS 14.0 或更高（`PySide6-Essentials 6.12.0` 的 wheel 最低要求 macOS 14）。
-2. 如果已经安装 Homebrew，运行 `brew install python@3.12 ffmpeg deno`。
-   若没有 Homebrew，请先从 https://brew.sh/ 了解并安装，或使用官方 Python 3.12/3.13 和原生 FFmpeg、Deno。
-   不需要 Windows、Wine 或模拟器。
-3. 解压本包，双击 `1-安装.command`。如果 Finder 不允许打开，在终端进入解压的文件夹并运行
-   `/bin/bash ./1-安装.command`。不需要关闭系统保护功能。
-4. 看清终端安装提示并输入 y。首次安装要从 PyPI 安装原版锁定版本的依赖。
-   若某个包没有 macOS arm64 wheel、下载失败或导入失败，安装会停止，请保留错误信息。
-5. 出现 Installed 和 PASS 后，在 Finder 的「个人文件夹 > 应用程序」或
-   `~/Applications/LinkDownloader Mac.app` 打开。也可以拖到 Dock。
-   此 .app 是启动器，Python 环境保存在当前用户的 Library 下，并非可任意移动的独立自包含二进制。
-6. `2-诊断.command` 只输出架构、版本、组件状态和导入检查，不采集登录信息。
-
-安装脚本不使用 sudo，不自动改系统安全设置，不替换原 Windows/Android 软件。
-已安装的本移植旧版启动器会保留为 previous 备份；旧版本目录也保留以防更新失败。
-启动异常可查看 `~/Library/Application Support/LinkDownloader Mac/Data/logs/launch.log`。
-反馈前请勿发送包含令牌、签名链接或私人文件名的日志。
-
-## 第一版实现范围
-
-- 使用原版 app.core 的 URL 提取、解析、画质列表与下载队列，Qt 原生窗口。
-- HTTP/HTTPS 普通直接文件链接，可为获授权的 ZIP 等文件指定本地保存位置；不覆盖现有文件，取消后清理本次临时文件。
-- FFmpeg/FFprobe 使用原生可执行文件；Deno 支持 Darwin arm64 的官方资产和哈希校验。
-- 原版视频任务提供进度、暂停和本次会话内继续/重试。
-- 原版 Windows/Android 入口未替换；当前独立启动器使用 macos/launcher.py。
-
-暂不支持：登录、Cookie 导入和账号加密、网盘分享链接及 Go 引擎、BT、Telegram、合集选集、历史/跨会话恢复、原版工具自动升级。
-以上不是完整原版功能列表。直链下载依赖能进行原子硬链接的目标文件系统（例如 APFS）；不支持时安全失败。
-部分网站需要账户、JS 运行环境或特定网络条件；本预览不会保证任何网站可下载。
-
-## 开发状态与验证
-
-已在 Apple Silicon Mac（Python 3.12）及 CI 中覆盖离线测试（本地 HTTP 服务器、重定向、取消、截断、禁止覆盖、Darwin 平台模拟、`APPDATA` 测试隔离、`exe_name()` 统一、Deno 安装与 `0o755` 权限、无加密后端拒绝明文账号保存、Qt offscreen 启动冒烟）。
-已同步上游 PR #62–#65（统一 `exe_name()`、字体与钩子常量、fork R2 workflow 保护等），并在 GitHub Actions 中新增 macOS 检查任务。
-当前为公开测试候选版，不是稳定版。
-
-## 从本 Fork 构建（供开发者）
-
-本分支已包含移植源码，无需再应用补丁。用 Python 3 构建带校验清单的安装 ZIP：
+需要 macOS 14.0+、Python 3.12/3.13、Go、FFmpeg/FFprobe（`brew install python@3.12 go ffmpeg`）。
 
 ```bash
-git clone -b macos-arm64 https://github.com/JasonJSL302/LinkDownloader-Mac.git
-cd LinkDownloader-Mac
-python3 -m unittest discover -s tests -p test_macos_preview.py -v
-python3 macos/package_preview.py
+git clone -b fix/macos-adaptation https://github.com/He0xD4C0/link-downloader.git
+cd link-downloader
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-macos.txt
+./打包-mac.sh
 ```
 
-输出位于 `dist/LinkDownloader-Mac-2.9.2-preview1.zip`。请解压该生成包再运行安装脚本；GitHub 自动生成的 Source code ZIP 没有安装校验清单。
-打包不会自动下载安装依赖、修改系统设置或发布到 GitHub。
+`打包-mac.sh` 会：
+1. 编译 Go 网盘引擎 `pan/bin/pan-engine`（darwin/arm64）；
+2. 用 PyInstaller 生成自包含的 `dist/LinkDownloader.app`（图标 `app/icon.icns`，内置 Python、Qt、yt-dlp、网盘引擎）；
+3. 做本地 ad-hoc 签名；
+4. **直接安装到 `/Applications/LinkDownloader.app`**（没有写权限时退回 `~/Applications/LinkDownloader.app`），旧版本备份为 `.previous.*.app`；
+5. 生成 `dist/LinkDownloader-<版本>-macos.dmg`（可拖到 Applications 安装）。
 
-## 后续计划
+也可以手动运行：`open /Applications/LinkDownloader.app`。首次启动如被 Gatekeeper 提示，右键「打开」即可（本地构建未做 Apple Developer 公证）。
 
-- [x] Apple Silicon 首台真机安装及基础功能测试（维护者反馈）
-- [x] 首台测试机的 Qt 等所需 Python 依赖安装及导入检查
-- [ ] 网盘 Go 引擎移植与授权/Keychain 安全存储
-- [ ] 完成退出、暂停及恢复的真机回归
-- [ ] 核对第三方组件许可证，再准备正式 macOS 安装包
+### 运行依赖说明
 
-本分支基于上游 v2.9.2 的固定提交，不直接改上游或本 Fork 的 main 分支。
+- **FFmpeg / FFprobe**：`LinkDownloader.app` 通过 `/opt/homebrew/bin`、`/usr/local/bin` 与 `PATH` 使用系统原生 FFmpeg。请确保 `ffmpeg` 与 `ffprobe` 可用（`brew install ffmpeg`）。弹幕烧录依赖 FFmpeg 的 `libass`（`ass` 滤镜）；若当前 FFmpeg 不带 `libass`，可使用带 `libass` 的构建或关闭「烧录弹幕」。
+- **Deno**：YouTube 解析需要 JS 运行时；未安装时可自动下载并校验 Darwin 版 Deno 到 `~/Library/Application Support/VideoDownloader/runtime/`（约 40 MB），或使用系统已有的 Node / Bun / Deno。
+- **内置浏览器**：登录 / 嗅探使用系统中已安装的 Edge / Chrome / Brave。
+- **网盘引擎**：已随 `.app` 打包，不再需要单独编译。
+
+## 数据目录
+
+`~/Library/Application Support/VideoDownloader`
+（设置、历史数据库、未完成任务、加密登录信息、头像、日志、解析内核更新均在当前用户目录，卸载 / 升级软件不会丢失）。
+
+## 开发与测试
+
+```bash
+QT_QPA_PLATFORM=offscreen .venv/bin/python -X utf8 -m unittest discover -s tests -p 'test_macos.py' -v
+.venv/bin/python -X utf8 tools/release_check.py --no-ffmpeg 两端一致性 没用到的变量和拼错的名字 按钮名 核心离线测试 软件更新测试 审计用例 内核接口
+```
+
+本地验证覆盖：
+- `sysplat` / `config` / `exe_name` / `ffmpeg_dir` / `APPDATA` 与 `VD_DATA_DIR` 隔离；
+- Keychain 分块加密往返与拒绝明文落盘；
+- POSIX 单实例锁与唤醒、网盘密钥持久化、macOS 浏览器发现；
+- 完整 `app.gui.MainWindow` 在 Qt offscreen 下启动（页面、菜单栏、主题、快捷键初始化）；
+- `runtime_update` Darwin Deno 资产与权限、Windows 资产不受影响；
+- 上游 Windows / Linux / Go / Android 测试与 `tools/release_check.py` 保持不变。
+
+## 已知边界
+
+- 应用内更新（下载并运行 Windows 安装包）仅 Windows 可用；macOS 更新通过重新构建 / 下载新的 `.app` 或 DMG 完成。
+- `.app` 为本地 ad-hoc 签名，未做 Apple Developer ID 公证；对外发布需另行签名 / 公证。
+- Intel Mac 未验证（`.app` 为 Apple Silicon 构建）。

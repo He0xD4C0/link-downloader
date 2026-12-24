@@ -8,7 +8,7 @@ import tempfile
 import threading
 from dataclasses import asdict, dataclass, field, fields
 
-from . import secure_store, fsutil
+from . import secure_store, fsutil, sysplat
 
 _PRIVATE = ('proxy', 'yt_api_key')
 
@@ -29,7 +29,7 @@ def _store_settings(data, locked):
         if value:
             if not secure_store.available():
                 raise OSError('当前设备无法加密网络设置')
-            blob = secure_store.protect(value.encode('utf-8'))
+            blob = secure_store.protect(value.encode('utf-8'), f'{CONFIG_PATH}:{key}')
             data['extra'][slot] = base64.b64encode(blob).decode('ascii')
             data[key] = ''
         elif key not in locked:
@@ -90,17 +90,15 @@ def app_root():
 
 
 def data_root():
-    """用户数据目录：Windows 为 %APPDATA%\\VideoDownloader，macOS 为 ~/Library/Application Support/LinkDownloader Mac/Data。
+    """用户数据目录：Windows 为 %APPDATA%\\VideoDownloader，macOS 为 ~/Library/Application Support/VideoDownloader。
     显式设置了 APPDATA（便携使用、测试隔离）时优先使用它。"""
-    if sys.platform == 'darwin' and not os.environ.get('APPDATA'):
-        return os.path.expanduser('~/Library/Application Support/LinkDownloader Mac/Data')
-    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'VideoDownloader')
+    return sysplat.data_root()
 
 
 ROOT = app_root()
 DATA = data_root()
 CONFIG_PATH = os.path.join(DATA, 'config.json')
-DEFAULT_DOWNLOAD_DIR = os.path.join(os.path.expanduser('~'), 'Downloads', '链接解析下载器')
+DEFAULT_DOWNLOAD_DIR = os.path.join(sysplat.downloads_dir(), '链接解析下载器')
 
 # 2.1 之前这些数据放在程序文件夹里
 LEGACY_ITEMS = ('config.json', 'history.db', 'history.db-wal', 'history.db-shm', 'tasks.json', 'cookies', 'avatar')
@@ -337,7 +335,7 @@ class Settings:
                     blob = base64.b64decode(encoded, validate=True)
                     if not blob.startswith(secure_store.MAGIC):
                         raise ValueError
-                    setattr(s, key, secure_store.unprotect(blob).decode('utf-8'))
+                    setattr(s, key, secure_store.unprotect(blob, f'{CONFIG_PATH}:{key}').decode('utf-8'))
                 except (OSError, ValueError, TypeError):
                     s._locked.add(key)   # 当前用户解不开，保存别的设置也要保留原件
         if migrate and secure_store.available():
@@ -363,16 +361,8 @@ class Settings:
 
 def exe_name(name):
     """可执行文件名：Windows 带 .exe，其他系统不带。"""
-    return name + ('.exe' if os.name == 'nt' else '')
+    return sysplat.exe(name)
 
 
 def ffmpeg_dir():
-    for d in (os.path.join(ROOT, 'ffmpeg'), os.path.join(getattr(sys, '_MEIPASS', ROOT), 'ffmpeg')):
-        if os.path.isfile(os.path.join(d, exe_name('ffmpeg'))):
-            return d
-    if sys.platform == 'darwin':
-        found = shutil.which('ffmpeg') or ''
-        for d in ('/opt/homebrew/bin', '/usr/local/bin', os.path.dirname(found)):
-            if d and all(os.access(os.path.join(d, exe_name(n)), os.X_OK) for n in ('ffmpeg', 'ffprobe')):
-                return d
-    return None
+    return sysplat.find_ffmpeg_dir((ROOT, getattr(sys, '_MEIPASS', ROOT)))
