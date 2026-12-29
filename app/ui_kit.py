@@ -13,11 +13,20 @@ from .theme import c
 COLUMN = 860        # 中间内容列的最大宽度
 
 
-def reveal_in_explorer(path):
-    if path and os.path.exists(path):
-        sysplat.reveal_path(path)
-    elif path and os.path.isdir(os.path.dirname(path)):
-        sysplat.open_path(os.path.dirname(path))
+def reveal_in_explorer(path, inside=False):
+    """在资源管理器 / 访达里显示文件。inside：是文件夹就直接打开。已经不在了的，打开上面还在的那一层。
+    一层都进不去（盘没插好、网络盘没连上）返回 False"""
+    if not path:
+        return False
+    path = str(path)
+    if os.path.isfile(path) or not inside and os.path.exists(path):
+        return bool(sysplat.reveal_path(path))
+    while not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
+    return bool(sysplat.open_path(path))
 
 
 def app_icon_path():

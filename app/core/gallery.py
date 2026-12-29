@@ -1,7 +1,8 @@
 """图文资源与文件下载。"""
 import os
 import re
-from .. import core
+import time
+from .. import core, fastdl
 
 
 def gallery_items(info):
@@ -54,6 +55,15 @@ def gallery_paths(ydl, info, title, outtmpl, jobs):
     base = ydl.prepare_filename({**info, 'ext': 'jpg'}, outtmpl=outtmpl)
     base = base[:-4] if base.lower().endswith('.jpg') else os.path.splitext(base)[0]
     count = len((info or {}).get('vd_gallery') or []) or len(jobs)
+    if info.get('extractor_key') == 'Pixiv':
+        # 单张、选页、整本都用同一作品目录。相同标题的作品按编号区分。
+        work = str(info.get('id') or '')
+        if not re.fullmatch('[1-9][0-9]{0,19}', work):
+            raise ValueError('Pixiv 作品编号无效，请重新解析')
+        name = sanitize_filename(title or info.get('title') or 'Pixiv')[:90].strip(' .') or 'Pixiv'
+        folder = os.path.join(os.path.dirname(base), f'{name} [Pixiv {work}]')
+        width = max(3, len(str(count)))
+        return [os.path.join(folder, f'{i:0{width}d}.{ext}') for i, _u, _h, ext, _live in jobs], folder
     if len(jobs) == 1 and count == 1:
         path = f'{base}.{jobs[0][3]}'
         return [path], path
@@ -100,6 +110,21 @@ def existing_variant(path, video=False):
     return ''
 
 
+def _put(tmp, dest, should_stop):
+    """改成正式的文件名。Windows 上常被杀毒软件，或者同一篇图文的另一个任务短暂占着：等一会儿再试，和下视频时一样"""
+    for wait in (*(core._FILE_RETRY_WAIT if os.name == 'nt' else ()), None):
+        try:
+            return os.replace(tmp, dest)
+        except PermissionError:
+            if wait is None:
+                raise
+        until = time.monotonic() + wait
+        while time.monotonic() < until:
+            if should_stop and should_stop():
+                raise core._Stopped()
+            time.sleep(0.05)
+
+
 def fetch_file(ydl, urls, headers, dest, on_bytes=None, should_stop=None, chunk=256 * 1024):
     """下载一个小文件（图片 / 实况视频）：先写 dest.part，下完改名。地址依次试，网站返回网页（不是图片 / 视频）也算失败。
     扩展名和文件真实格式不符时按真实格式改名。on_bytes(增加的字节数)：失败时会把这个地址已经报过的字节数减回去。
@@ -111,11 +136,16 @@ def fetch_file(ydl, urls, headers, dest, on_bytes=None, should_stop=None, chunk=
         tmp += '.' + uuid.uuid4().hex
     clean = {k: v for k, v in (headers or {}).items() if k.lower() not in ('cookie', 'range')}
     last = None
+    pixiv_image = getattr(ydl, 'vd_pixiv_images', False) is True
+    if pixiv_image:
+        from .. import pixiv
     for url in urls:
         n = 0
         try:
             resp = ydl.urlopen(Request(url, headers=clean))
             try:
+                if pixiv_image:
+                    size = pixiv.check_image_response(url, resp)
                 ctype = (resp.headers.get('Content-Type') or '').lower()
                 if 'text/html' in ctype or 'application/json' in ctype:
                     raise OSError(f'网站返回的不是文件（{ctype}）')
@@ -130,28 +160,36 @@ def fetch_file(ydl, urls, headers, dest, on_bytes=None, should_stop=None, chunk=
                         n += len(block)
                         if on_bytes:
                             on_bytes(len(block))
+                if pixiv_image and size is not None and n != size:
+                    raise pixiv.PixivError('Pixiv 图片未完整下载，请重试')
             finally:
                 resp.close()
             if not n:
                 raise OSError('下载到的文件是空的')
             with open(tmp, 'rb') as f:
                 real = sniff_ext(f.read(16))
+            if pixiv_image and real not in IMAGE_EXTS:
+                raise pixiv.PixivError('Pixiv 未返回可识别的原图，请重新解析')
+            if pixiv_image and should_stop and should_stop():
+                raise core._Stopped()
             cur = os.path.splitext(dest)[1].lstrip('.').lower().replace('jpeg', 'jpg')
             if real and real != cur:
                 dest = f'{os.path.splitext(dest)[0]}.{real}'
-            os.replace(tmp, dest)
+            _put(tmp, dest, should_stop)
             return n, dest
-        except core._Stopped:
+        except (core._Stopped, fastdl.Cancelled):
             if getattr(ydl, "vd_gallery_files", False) is True:
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
-            raise
+            raise core._Stopped() from None
         except Exception as e:  # noqa: BLE001 - 换下一个地址
             last = e
             if n and on_bytes:
                 on_bytes(-n)
+            if isinstance(e, PermissionError):      # 存不进去，换个地址也没用
+                break
     try:
         os.remove(tmp)
     except OSError:

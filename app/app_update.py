@@ -28,6 +28,7 @@ import urllib.error
 import urllib.request
 
 from . import APP_VERSION, fsutil
+from . import version_key as _norm
 
 REPO = 'MoyerZhang-Claude/link-downloader'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases/latest'
@@ -54,10 +55,6 @@ def current_platform():
     if 'ANDROID_ARGUMENT' in os.environ or 'ANDROID_ROOT' in os.environ:
         return 'android'
     return 'windows'
-
-
-def _norm(v):
-    return tuple(int(x) for x in re.findall(r'\d+', v or ''))
 
 
 def parse_notes(body, platform):
@@ -121,6 +118,8 @@ def parse_release(data, platform, current=APP_VERSION):
     sections 是分好组的更新内容（见 parse_notes），published 发布时间（ISO 格式），
     size 安装包字节数，digest 安装包的 sha256（GitHub 给的，没有就是空），name 安装包文件名，
     mirror 镜像上同一个安装包的地址，mirror_zip 镜像上免安装版的地址（这次发布没有免安装版就是空）。"""
+    if data.get('draft') or data.get('prerelease'):
+        return None
     rx = _ASSET[platform]
     best, asset = None, None
     digests = {}
@@ -131,7 +130,7 @@ def parse_release(data, platform, current=APP_VERSION):
             continue
         v = m.group(1)
         # 同一版本有安装包和压缩包时，优先给安装包
-        if best is None or _norm(v) > _norm(best) or (v == best and a['name'].endswith('-setup.exe')):
+        if best is None or _norm(v) > _norm(best) or (v == best and (a['name'].endswith('-setup.exe') or platform == 'macos' and a['name'].endswith('.dmg'))):
             best, asset = v, a
     if not best or _norm(best) <= _norm(current):
         return None
@@ -290,7 +289,8 @@ def download_package(rel, folder, progress=None, cancelled=None, note=None, mirr
             # 下到了东西以后才说 403、404：多半是 GitHub 跳转过去的临时地址过期了，重新要一个就能接着下
             if not waits or not (_offline(e) or moved and isinstance(e, urllib.error.HTTPError)):
                 raise
-        say('网络断了，等一下接着下')
+            why = '服务器没有给数据' if isinstance(e, fastdl.Starved) else '网络断了'
+        say(f'{why}，等一下接着下')
         until = time.monotonic() + waits.pop(0)
         while time.monotonic() < until:
             if stop():
