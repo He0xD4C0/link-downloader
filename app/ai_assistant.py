@@ -4,14 +4,18 @@ AI 工具启动的是 agent_main.py（打包后叫 LinkDownloaderMCP.exe），�
 准备给 AI 工具打开的对话文件夹、给出接到别处用的命令、软件开着时替它下载、看它在下什么。界面在 settings_dialog.py。
 """
 import contextlib
+import os
 import re
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
 from link_agent import desktop, workspace
 from link_agent.runtime import FROZEN, ROOT, Problem, default_runtime, execution_lock
 from link_agent.store import ACTIVE, Store
+
+from . import sysplat
 
 __all__ = ('Assistant', 'Problem')
 LOOK = 3        # 隔几秒看一次，有没有没下完却没人在下的
@@ -63,8 +67,12 @@ class Assistant:
         """接到别处用的内容：claude、codex 是在终端里运行的命令，json 是通用配置"""
         if kind == 'json':
             return workspace.json_config(self.runtime.command)
-        # 总是加引号：PowerShell 里括号、&、; 都有别的意思。引号里的 $、` 和中文引号，前面再加一个 `
-        program = ' '.join('"' + re.sub('[$`“”„]', r'`\g<0>', part) + '"' for part in self.runtime.command)
+        if os.name == 'nt':
+            # 总是加引号：PowerShell 里括号、&、; 都有别的意思。引号里的 $、` 和中文引号，前面再加一个 `
+            program = ' '.join('"' + re.sub('[$`“”„]', r'`\g<0>', part) + '"' for part in self.runtime.command)
+        else:
+            # POSIX shell（zsh / bash）：双引号里 \ " $ ` 都要反斜杠转义
+            program = ' '.join('"' + re.sub(r'[\\"$`]', r'\\\g<0>', part) + '"' for part in self.runtime.command)
         scope = '--scope user ' if kind == 'claude' else ''
         return f'{kind} mcp add {scope}{workspace.SERVER} -- {program}'
 
@@ -107,8 +115,14 @@ class Assistant:
         """退出软件时用。没下完的马上记为中断、清掉半成品，可以在 AI 工具里重试。"""
         self._closed = True
         if self.downloading():
-            self._proc.kill()
-            self._proc.wait(5)
+            proc = self._proc
+            pid = getattr(proc, 'pid', None)
+            if sys.platform != 'win32' and pid:
+                # POSIX：下载进程可能还带着 ffmpeg 等子进程，一起结束
+                sysplat.kill_tree(pid, timeout=2.0)
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(5)
             with contextlib.suppress(Problem, sqlite3.Error, OSError):
                 Store(self.runtime).reconcile(force=True)
 

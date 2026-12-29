@@ -1720,11 +1720,20 @@ class NoticeBar(Card):
             # 放得下就一行，放不下让字折行：按钮和关闭不能跑到窗口外面去
             self.label.setWordWrap(False)
             self.label.setMinimumWidth(0)           # 上一句定的宽度也算在 sizeHint 里
-            self.label.setFixedWidth(self.label.sizeHint().width())
+            self.label.setMaximumWidth(16777215)    # 清掉上一轮 setFixedWidth 留下的上限
+            self.label.updateGeometry()
+            single = self.label.sizeHint().width()
+            self.label.setFixedWidth(single)
             over = self.sizeHint().width() - (parent.width() - 32)
             if over > 0:
                 self.label.setWordWrap(True)
-                self.label.setFixedWidth(self.label.width() - over)
+                self.label.setFixedWidth(max(0, single - over))
+            self.adjustSize()
+            # QLabel 切换 wordWrap/宽度后 layout 的 sizeHint 可能滞后一帧：重新设置最终宽度并重算
+            if over > 0:
+                self.label.setFixedWidth(max(0, single - over))
+            else:
+                self.label.setFixedWidth(single)
             self.adjustSize()
             self.move((parent.width() - self.width()) // 2, parent.height() - self.height() - self.bottom)
 

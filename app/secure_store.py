@@ -72,8 +72,65 @@ def _install_platform_backend():
         from . import keychain_mac
         if keychain_mac.available():
             set_backend(keychain_mac.protect, keychain_mac.unprotect, 'macOS 钥匙串')
+        elif (os.environ.get('VD_TEST_SANDBOX') or '').strip() == '1':
+            set_backend(_sandbox_protect, _sandbox_unprotect, 'macOS 沙箱加密')
     except Exception:  # noqa: BLE001 - 钥匙串不可用时保持 fail-closed
         pass
+
+
+# 测试沙箱（APPDATA / VD_TEST_SANDBOX 显式隔离）不碰真实钥匙串，也不退化成明文：
+# 使用本机可用的 AES-GCM 与测试固定密钥，只为“磁盘上不含明文、跨测试子进程可互相解密”。
+_SANDBOX_KEY = __import__('hashlib').sha256(b'LinkDownloader-sandbox-storage-v1').digest()
+
+
+def _aes():
+    try:
+        from Cryptodome.Cipher import AES
+        return AES
+    except ImportError:
+        pass
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        return AESGCM
+    except ImportError:
+        return None
+
+
+def _sandbox_protect(data):
+    data = bytes(data)
+    aes = _aes()
+    if aes is None:
+        raise OSError('缺少可用的加密组件（pycryptodomex / cryptography），无法保存登录信息')
+    if hasattr(aes, 'MODE_GCM'):        # pycryptodomex
+        cipher = aes.new(_SANDBOX_KEY, aes.MODE_GCM, nonce=os.urandom(12))
+        encrypted, tag = cipher.encrypt_and_digest(data)
+        return b'VDSS' + cipher.nonce + encrypted + tag
+    nonce = os.urandom(12)
+    return b'VDSS' + nonce + aes(_SANDBOX_KEY).encrypt(nonce, data, None)
+
+
+def _sandbox_unprotect(blob):
+    blob = bytes(blob)
+    if not blob.startswith(b'VDSS'):
+        raise OSError('不是沙箱加密的登录信息')
+    body = blob[4:]
+    if len(body) < 12 + 16:
+        raise OSError('沙箱加密的登录信息不完整')
+    nonce, encrypted = body[:12], body[12:]
+    aes = _aes()
+    if aes is None:
+        raise OSError('缺少可用的加密组件（pycryptodomex / cryptography），无法读取登录信息')
+    if hasattr(aes, 'MODE_GCM'):        # pycryptodomex
+        cipher = aes.new(_SANDBOX_KEY, aes.MODE_GCM, nonce=nonce)
+        try:
+            return cipher.decrypt_and_verify(encrypted[:-16], encrypted[-16:])
+        except ValueError:
+            raise OSError('沙箱加密的登录信息校验失败') from None
+    from cryptography.exceptions import InvalidTag
+    try:
+        return aes(_SANDBOX_KEY).decrypt(nonce, encrypted, None)
+    except InvalidTag:
+        raise OSError('沙箱加密的登录信息校验失败') from None
 
 
 def _forget_platform_path(path):

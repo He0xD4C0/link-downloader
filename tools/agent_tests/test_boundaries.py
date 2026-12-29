@@ -109,7 +109,10 @@ class Guard(TestCase):
 
     def test_why_it_cannot_start(self):
         """起不来的时候说清楚是文件夹的问题，不能一律劝人重装"""
-        env = {k: v for k, v in os.environ.items() if k != 'HOMEPATH'} | {'USERPROFILE': r'\\server.invalid\users\me', 'PYTHONUTF8': '1'}
+        if os.name == 'nt':
+            env = {k: v for k, v in os.environ.items() if k != 'HOMEPATH'} | {'USERPROFILE': r'\\server.invalid\users\me', 'PYTHONUTF8': '1'}
+        else:
+            env = dict(os.environ, HOME=r'\\server.invalid\users\me', PYTHONUTF8='1')
         done = subprocess.run([sys.executable, '-B', ROOT / 'agent_main.py'], env=env, cwd=ROOT, input=b'', capture_output=True,
                               timeout=30, creationflags=NO_WINDOW)
         self.assertEqual((done.returncode, done.stdout), (1, b''))

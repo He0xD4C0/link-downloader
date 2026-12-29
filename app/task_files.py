@@ -1,6 +1,7 @@
 """电脑版任务的临时文件清单。只有写入时登记的文件才允许取消清理。"""
 import contextlib
 import os
+import sys
 import re
 import stat
 import threading
@@ -89,7 +90,13 @@ def batch_paths(tasks):
 
 def _real(path):
     try:
-        return os.path.realpath(path)
+        done = os.path.realpath(path)
+        if sys.platform == 'darwin':
+            raw = str(path)
+            for short, long in (('/var/', '/private/var/'), ('/tmp/', '/private/tmp/'), ('/etc/', '/private/etc/')):
+                if raw.startswith(short) and done.startswith(long):
+                    return short + done[len(long):]
+        return done
     except OSError:             # 盘在，但是打不开（没联网的 NAS、没解锁的盘）：先照写的记着，打得开了再算
         return os.path.abspath(path)
 
@@ -127,7 +134,7 @@ class TaskFiles:
 
     def _inside(self, path):
         try:        # 网络盘最上面那一层（\\nas\共享名）末尾没有反斜杠，D:\ 这样的有：都加上再比。commonpath 碰到前一种会报错
-            root, real = (os.path.normcase(p).rstrip(os.sep) + os.sep for p in (self.root, os.path.realpath(path)))
+            root, real = (os.path.normcase(p).rstrip(os.sep) + os.sep for p in (_real(self.root), _real(path)))
         except (ValueError, OSError):
             return False
         return real.startswith(root)
@@ -151,7 +158,7 @@ class TaskFiles:
         with self._lock, _folder_lock:
             self.open()
             new, at = [], os.path.abspath(folder)
-            while not os.path.lexists(at) and self._inside(at) and os.path.realpath(at) != self.root:
+            while not os.path.lexists(at) and self._inside(at) and _real(at) != self.root:
                 new.append(at)
                 at = os.path.dirname(at)
             os.makedirs(folder, exist_ok=True)
@@ -479,7 +486,7 @@ class TaskFiles:
             return
         made = data.get('made')
         self._made.update(p for p in (made if isinstance(made, list) else ()) if isinstance(p, str) and self._inside(p)
-                          and os.path.realpath(p) != self.root)
+                          and _real(p) != self.root)
         for key in ('dirs', 'files', 'subdirs'):
             entries = data.get(key)
             if not isinstance(entries, dict):

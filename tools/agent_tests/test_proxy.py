@@ -7,6 +7,7 @@ import socket
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from unittest import TestCase, mock
 from urllib.parse import urlsplit
@@ -110,7 +111,11 @@ class ProxyCase(TestCase):
         self.addCleanup(patch.stop)
 
     def system(self, proxies, bypass=False):
-        for name, value in (('getproxies_registry', proxies), ('proxy_bypass_registry', bypass)):
+        if hasattr(urllib.request, 'getproxies_registry'):
+            names = (('getproxies_registry', proxies), ('proxy_bypass_registry', bypass))
+        else:
+            names = (('getproxies', proxies), ('proxy_bypass', bypass))
+        for name, value in names:
             patch = mock.patch('urllib.request.' + name, return_value=value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -233,14 +238,18 @@ class Proxies(ProxyCase):
         self.assertIsNone(Route(None).proxy('https', 'x.com'))
 
     def test_child_sees_the_real_folder_but_no_proxy_variables(self):
-        env = {k: os.environ[k] for k in ('SystemRoot', 'TEMP')} | {'APPDATA': str(self.desktop.parent),
-                                                                   'HTTPS_PROXY': 'http://127.0.0.1:1'}
+        base = {k: os.environ[k] for k in (('SystemRoot', 'TEMP') if os.name == 'nt' else ('HOME', 'TMPDIR')) if k in os.environ}
+        env = base | {'APPDATA': str(self.desktop.parent),
+                      'HTTPS_PROXY': 'http://127.0.0.1:1'}
         with mock.patch.dict(os.environ, env, clear=True), mock.patch('subprocess.Popen') as popen:
             self.runtime.prepare()
             self.assertNotEqual(os.environ['APPDATA'], str(self.desktop.parent))
             self.runtime.child('inspect')
             self.assertEqual(popen.call_args.kwargs['env']['APPDATA'], str(self.desktop.parent))
-            self.assertNotIn('HTTPS_PROXY', popen.call_args.kwargs['env'])
+            if os.name == 'nt':
+                self.assertNotIn('HTTPS_PROXY', popen.call_args.kwargs['env'])
+            else:
+                self.assertNotIn('HTTPS_PROXY', popen.call_args.kwargs['env'])
 
 
 class Addresses(ProxyCase):

@@ -43,6 +43,33 @@ def _file_size(path):
         return 0
 
 
+def _fs_case_fold(folder):
+    """按目标文件系统真实的大小写规则归一化路径名。
+
+    Windows 始终不区分大小写；macOS 的 APFS 默认也是大小写不敏感，但 os.path.normcase
+    在 macOS 上原样返回。探测一次（临时探针文件存在性）后缓存，避免仅大小写不同的标题
+    落进同一个文件夹。
+    """
+    if os.path.normcase('A') == 'a':
+        return lambda text: os.path.normcase(text)
+    try:
+        root = os.path.abspath(folder or '.')
+        os.makedirs(root, exist_ok=True)
+        probe = os.path.join(root, f'.vd-case-{os.getpid()}-{uuid.uuid4().hex[:8]}')
+        with open(probe, 'xb'):
+            pass
+        try:
+            insensitive = os.path.exists(probe.swapcase())
+        finally:
+            try:
+                os.remove(probe)
+            except OSError:
+                pass
+    except OSError:
+        insensitive = False
+    return (lambda text: text.casefold()) if insensitive else os.path.normcase
+
+
 def _sniffed(info):
     """网页嗅探到的资源（见 page_sniff.extra_for）：webpage_url 是网页地址，拿它重新解析没有用"""
     return str(info.get('id') or '').startswith('sniff_')
@@ -909,7 +936,7 @@ class DownloadManager:
         接着下、重新下载、补下别的几张，还用这篇原来的那个"""
         single, key = paths[0] == target, video_key(task.video.info)
         stem, ext = os.path.splitext(target) if single else (target, '')
-        fold = os.path.normcase         # Windows 上只差大小写的是同一个
+        fold = _fs_case_fold(task.out_dir)       # 只差大小写的名字在 Windows / macOS 默认卷上是同一个
         names = re.compile(re.escape(fold(stem)) + r'( \(\d+\))?')
 
         def bare(path):         # 占着这几个名字里的哪一个，都不是就返回 ''

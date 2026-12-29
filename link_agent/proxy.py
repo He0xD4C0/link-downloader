@@ -68,6 +68,19 @@ def parse(text):
         raise Problem('proxy', BAD) from None
 
 
+def _system_proxies():
+    """系统代理设置：Windows 读注册表；macOS / Linux 用系统 / 环境变量代理。"""
+    fn = getattr(urllib.request, 'getproxies_registry', None)
+    return fn() if fn is not None else urllib.request.getproxies()
+
+
+def _proxy_bypass(host):
+    fn = getattr(urllib.request, 'proxy_bypass_registry', None)
+    if fn is not None:
+        return bool(fn(host))
+    return bool(urllib.request.proxy_bypass(host))
+
+
 class Route:
     """为每个主机决定直连还是走代理。没有给出软件目录（自制素材测试）时一律直连。"""
 
@@ -81,10 +94,10 @@ class Route:
 
     @cached_property
     def system(self):
-        return urllib.request.getproxies_registry() if self.folder else {}
+        return _system_proxies() if self.folder else {}
 
     def proxy(self, scheme, host):
         if self.own:
             return self.own
         text = self.system.get(scheme)
-        return parse(text) if text and not urllib.request.proxy_bypass_registry(host) else None
+        return parse(text) if text and not _proxy_bypass(host) else None

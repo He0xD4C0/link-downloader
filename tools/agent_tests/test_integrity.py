@@ -1,5 +1,4 @@
 """只使用测试目录创建连接点或硬链接。检查不会沿它们读写别处。"""
-import _winapi
 import concurrent.futures
 import hashlib
 import io
@@ -23,6 +22,30 @@ from link_agent.workspace import configure
 
 from .fixture import NO_WINDOW
 from .test_mcp import Harness
+
+
+def _link_dir(src, dst):
+    """把目录搬走后原位置替换为链接：Windows 用 junction，其余平台用符号链接。"""
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(src), str(dst))
+    else:
+        try:
+            os.symlink(src, dst)
+        except OSError as e:
+            import errno
+            if e.errno == errno.EEXIST:
+                os.unlink(dst)
+                os.symlink(src, dst)
+            else:
+                raise
+
+
+def _unlink_dir(path):
+    if os.path.islink(path):
+        os.unlink(path)
+    else:
+        path.rmdir()
 
 
 class Filesystem(unittest.TestCase):
@@ -84,14 +107,17 @@ class Filesystem(unittest.TestCase):
         project = self.root/'workspace'
         project.mkdir()
         link = project/'.codex'
-        _winapi.CreateJunction(str(self.other), str(link))
+        _link_dir(self.other, link)
         try:
             with self.assertRaises(Problem):
                 configure(project, (str(self.root/'app.exe'),))
             self.assertEqual(list(self.other.iterdir()), [])
             self.assertEqual(list(project.iterdir()), [link])
         finally:
-            link.rmdir()
+            if os.path.islink(link):
+                os.unlink(link)
+            else:
+                link.rmdir()
 
     def test_hardlinked_database_and_sidecars(self):
         for name in ('agent.db', 'agent.db-wal', 'agent.db-shm', 'agent.db-journal', 'executor.lock'):
@@ -123,7 +149,9 @@ class Filesystem(unittest.TestCase):
         with patch.object(Path, 'home', return_value=profile):
             report, = verify_files([dict(private)])
             self.assertEqual(report['availability'], 'available')
-            self.assertEqual(report['path'], r'%USERPROFILE%\Downloads\链接解析下载器\AI 下载\下载 - 测试\视频.mp4')
+            marker = '%USERPROFILE%' if os.name == 'nt' else '$HOME'
+            expected = Path(marker) / 'Downloads' / '链接解析下载器' / 'AI 下载' / '下载 - 测试' / '视频.mp4'
+            self.assertEqual(Path(report['path']), expected)
             self.assertNotIn('synthetic-profile', str(report))
         with patch.object(Path, 'home', return_value=self.root / 'someone-else'):
             # 保存在用户文件夹以外（别的盘）时照实给出位置，不然找不到文件
@@ -156,13 +184,37 @@ class Delivery(unittest.TestCase):
         return stage, path
 
     def held(self, path, seconds=None):
-        f = open(path, 'rb')
-        self.addCleanup(f.close)
+        """模拟别的程序占着文件，导致改名失败。Windows 用共享锁打开文件；POSIX 上打开文件不会阻止目录改名，
+        改用 macOS 的 uchg（immutable）标志放在待发布目录 / 文件上，同样触发 PermissionError。"""
+        if os.name == 'nt':
+            f = open(path, 'rb')
+            if seconds:
+                timer = threading.Timer(seconds, f.close)
+                timer.start()
+                self.addCleanup(timer.join)
+            self.addCleanup(f.close)
+            return f
+
+        import stat as _stat
+        target = path if path.is_dir() else path.parent
+        os.chflags(target, _stat.UF_IMMUTABLE)
+        closed = threading.Event()
+
+        class Guard:
+            def close(self):
+                if not closed.is_set():
+                    closed.set()
+                    try:
+                        os.chflags(target, 0)
+                    except OSError:
+                        pass
+        guard = Guard()
+        self.addCleanup(guard.close)
         if seconds:
-            timer = threading.Timer(seconds, f.close)
+            timer = threading.Timer(seconds, guard.close)
             timer.start()
             self.addCleanup(timer.join)
-        return f
+        return guard
 
     def job(self):
         row, = self.execute('SELECT * FROM jobs')
@@ -195,13 +247,19 @@ class Delivery(unittest.TestCase):
         self.assertFalse(self.execute('SELECT * FROM staging'))
         self.assertFalse((self.out / '下载 - 样品').exists())
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows MAX_PATH 限制')
     def test_very_deep_download_folder(self):
         """下载文件夹很深：标题少写几个字，整个路径不超过 Windows 的上限。实在太深就直说，不能下完了才发现打不开"""
         for length in (150, 199, 201):
             self.out = self.root / 'o'
             while len(str(self.out)) < length:
                 left = length - len(str(self.out)) - 1
-                self.out /= 'd' * (left if left <= 40 else 38)
+                if left > 38:
+                    self.out /= 'd' * 38
+                elif left > 0:
+                    self.out /= 'd' * left
+                else:
+                    break
             store = Store(Runtime(self.root / 'db', self.out, ()))
             with self.subTest(length=length):
                 if length > 200:
@@ -236,6 +294,8 @@ class Delivery(unittest.TestCase):
 
     def test_products_get_the_folders_permissions(self):
         """下载文件夹共享给电视、别的账户时，AI 下的文件也要能打开，和软件自己下的一样"""
+        if os.name != 'nt':
+            self.skipTest('Windows ACL 用例')
         def acl(path):          # 先写文件名，后面才是权限。英文 Windows 打不出中文名，只能比后面的
             text = subprocess.run(['icacls', path], capture_output=True, creationflags=NO_WINDOW, check=True).stdout
             return [line.strip() for line in text.decode('mbcs', 'replace').split('.mp4 ', 1)[1].splitlines()[:-1] if line.strip()]
@@ -378,6 +438,7 @@ class Pieces(Harness):
                 with self.subTest(source=source):
                     self.assertEqual(self.shaky({1: 'crawl'}, sliced=False, **source), (0, 1))
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows WSA 错误码')
     def test_rare_codes_for_a_dead_network(self):
         """系统报的断网错误码有几种 Python 不算 ConnectionError：一样接着下，不能说成磁盘出错"""
         real, me = socket.socket.recv_into, threading.current_thread()
@@ -415,7 +476,7 @@ class Integrity(Harness):
             await self.finished(client, job)
         link, other = self.root/'files', self.root/'archived'
         link.rename(other)
-        _winapi.CreateJunction(str(other), str(link))
+        _link_dir(other, link)
         try:
             async with self.client() as client:
                 result = await self.call(client, 'get_status', job_id=job['job_id'])
@@ -428,7 +489,7 @@ class Integrity(Harness):
                 self.assertEqual(second['code'], 'unsafe_path')
                 self.assertEqual(len(list(other.iterdir())), 1)
         finally:
-            link.rmdir()
+            _unlink_dir(link)
 
     async def test_junction_cannot_redirect_download(self):
         async with self.client() as client:
@@ -436,7 +497,7 @@ class Integrity(Harness):
             link = self.root/'files'
             elsewhere = self.root/'foreign'
             elsewhere.mkdir()
-            _winapi.CreateJunction(str(elsewhere), str(link))
+            _link_dir(elsewhere, link)
             try:
                 job = await self.call(client, 'start_download', **self.choice(doc))
                 self.assertEqual(job.get('code'), 'unsafe_path', job)
@@ -444,7 +505,7 @@ class Integrity(Harness):
                 self.assertFalse(list(elsewhere.iterdir()))
                 self.assertEqual(self.site.requests['/high.mp4', False], 0)
             finally:
-                link.rmdir()
+                _unlink_dir(link)
 
     async def test_cover_receipt_and_execution_notice(self):
         async with self.client() as client:

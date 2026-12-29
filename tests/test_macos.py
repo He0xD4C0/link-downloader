@@ -255,6 +255,54 @@ class ProcessAndPanTests(unittest.TestCase):
                 names = [n for n, _ in browser._installed_mac()]
                 self.assertIn('Chrome', names)
 
+    def test_macos_page_process_uses_posix_pipe_and_mock_keychain(self):
+        """macOS 上的无头网页组件用 POSIX fd 3/4 的 --remote-debugging-pipe，并隔离真实钥匙串。"""
+        from link_agent import page_process
+
+        with tempfile.TemporaryDirectory() as d:
+            app_dir = os.path.join(d, 'Google Chrome.app', 'Contents', 'MacOS')
+            os.makedirs(app_dir)
+            exe = os.path.join(app_dir, 'Google Chrome')
+            with open(exe, 'w') as f:
+                f.write('#!/bin/sh\n')
+            os.chmod(exe, 0o755)
+            real_expand = os.path.expanduser
+            with patch.object(page_process, 'sys') as fake_sys, \
+                    patch.object(page_process.os.path, 'expanduser',
+                                 side_effect=lambda p: d if p.startswith('~/') else real_expand(p)), \
+                    patch.object(page_process.os, 'access', return_value=True), \
+                    patch('link_agent.page_process.Path.is_file', autospec=True,
+                          side_effect=lambda self: str(self) == exe or self.is_dir()):
+                fake_sys.platform = 'darwin'
+                self.assertEqual(str(page_process.installed()), exe)
+
+        # launch() 的 POSIX 分支只应传标准 --remote-debugging-pipe 和模拟钥匙串；不能把
+        # Windows 的 --remote-debugging-io-pipes 参数带到 macOS。
+        captured = {}
+
+        class DummyProc:
+            pass
+
+        def fake_popen(cmd, **kwargs):
+            captured['cmd'] = cmd
+            captured['kwargs'] = kwargs
+            return DummyProc()
+
+        with tempfile.TemporaryDirectory() as d, \
+                patch.object(page_process, 'sys') as fake_sys, \
+                patch.object(page_process.os, 'name', 'posix'), \
+                patch.object(page_process.subprocess, 'Popen', side_effect=fake_popen), \
+                patch.object(page_process.os, 'close'):
+            fake_sys.platform = 'darwin'
+            page_process.launch('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', d, ['--x'])
+        cmd = captured['cmd']
+        self.assertIn('--remote-debugging-pipe', cmd)
+        self.assertIn('--use-mock-keychain', cmd)
+        self.assertFalse(any('--remote-debugging-io-pipes' in arg for arg in cmd))
+        pass_fds = captured['kwargs']['pass_fds']
+        self.assertEqual(len(pass_fds), 2)
+        self.assertTrue(all(isinstance(fd, int) for fd in pass_fds))
+
 
 class RequirementsAndGuiTests(unittest.TestCase):
     def test_requirements_match_upstream_pins(self):

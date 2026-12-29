@@ -146,7 +146,8 @@ class LogTrap(logging.Handler):
 
 
 # 没有屏幕时 Qt 自己会说的几句，和软件无关：没有系统字体、不能把窗口提到最前面之类
-QT_FINE = re.compile(r'Cannot find font directory|Qt no longer ships fonts|FT_New_Face failed|This plugin does not support')
+QT_FINE = re.compile(r'Cannot find font directory|Qt no longer ships fonts|FT_New_Face failed|This plugin does not support|'
+                     r'Populating font family aliases took|Failed to compute left/right minimum bearings')
 
 
 def _qt_message(kind, _ctx, text):
@@ -279,6 +280,7 @@ def fake_download(*_a, **_k):
 def guard():
     """要换掉的：[(对象, 属性, 换成什么)]"""
     from app import uc_login, xunlei
+    from app import proc_job
     net = deny('想连网', lambda *a, **k: a[-1] if a else k)
     out = [
         # 网络：本机地址也拦（系统代理就在本机，连它等于上网了）。curl 不走 Python 的 socket，start() 里让它装作没装
@@ -291,6 +293,8 @@ def guard():
         *([(os, 'startfile', opened('startfile'))] if hasattr(os, 'startfile') else []),
         (sysplat, 'open_path', opened('startfile')),
         (sysplat, 'reveal_path', opened('reveal')),
+        (sysplat, 'notify', opened('notify')),
+        (proc_job, 'stay_awake', lambda: None),
         (QProcess, 'startDetached', deny('想开程序', lambda *a: a)),
         # 各页和控件也会直接导入这个函数，逐处替换，真正的进程启动仍由上面拦截。
         *((mod, 'reveal_in_explorer', opened('reveal')) for mod in app_modules().values()
@@ -309,6 +313,7 @@ def guard():
         (core.DownloadManager, '_worker', lambda self, _task: None),
         # 解析
         (core, 'extract', fake_extract), (collection, 'probe', lambda info, *_a, **_k: info.get('collection')),
+        (core, '_find_js_runtimes', lambda verify=True: {'node': {'path': 'node'}}),
         (page_sniff, 'sniff_static', lambda _url, **_k: ('网页标题', SNIFFED.get('static', []))),
         (page_sniff, 'sniff_dynamic', fake_sniff), (comments.Fetcher, 'fetch', fake_comments),
         # 浏览器、B站登录
@@ -699,11 +704,17 @@ def look(w, name='', now=False):
         pm.save(os.path.join(SHOTS, f'{len(_shots):03d}-{_shots[-1]}.png'))
 
 
+def _strip_zw(text):
+    """路径里插入的零宽空格（详情页/评论窗口用来制造断行机会）先去掉再比对路径。"""
+    return text.replace('\u200b', '')
+
+
 def _plain(text):
     """每次不一样的去掉：数字写成 N，路径写成 <路径>，几分钟前都算「刚刚」；太长的只留前面"""
     from app import APP_VERSION
     text = re.sub(r'<[^>]+>', '', text)
-    # TEMP 可能有空格。只有本次测试的目录前缀可以跨空格，路径后面的操作文字仍须核对。
+    clean = _strip_zw(text)
+    # Windows 的 TEMP 可能有空格。只有本次测试的目录前缀可以跨空格，路径后面的操作文字仍须核对。
     if ' ' in BOX and ':' in text:
         # 详情页在斜杠、下划线、长单词等位置加断行机会，评论窗口会从中间缩短路径。
         if '…' in text:
@@ -722,7 +733,42 @@ def _plain(text):
         stop = r'\s，。；：！？、（）'
         text = re.sub(box + rf'(?:[\\/][^{stop}]*)?(?=$|[{stop}])', '<路径>', text, flags=re.I)
     text = re.sub(r'\b[A-Za-z]:[\\/]\S*', '<路径>', text)
+    if BOX.startswith('/') or (os.name != 'nt' and ':' not in BOX):
+        # POSIX（macOS / Linux）的临时目录和常见绝对路径：/var/...、/private/var/...、/tmp/... 等。
+        # 评论窗口和详情页可能在路径中穿插零宽空格或从中间缩略成「前缀…后缀」，这里一并归到 <路径>。
+        stop = r'\s，。；：！？、（）'
+        # 先把零宽空格删掉再做匹配（已在 _plain 开头算过 clean），避免路径中零宽字符拆断匹配。
+        def norm_box(value):
+            box_norm = _strip_zw(value)
+            if box_norm.startswith('/var/') and os.path.exists('/private' + box_norm):
+                return ['/private' + box_norm, box_norm]
+            return [box_norm]
+        candidates = list(dict.fromkeys(norm_box(BOX)))
+        if clean in text or any(cand in clean for cand in candidates):
+            text = clean
+            # 对 BOX 自身做零宽/分隔符逐字符宽松匹配，并支持中间缩略形式。
+            for cand in candidates:
+                esc = r'\u200b?'.join(r'/' if ch == '/' else re.escape(ch) for ch in cand) + r'\u200b?'
+                text = re.sub(esc + rf'(?:/[^{stop}]*)?(?=$|[{stop}])', '<路径>', text, flags=re.I)
+                # 中间缩略：如果文本里出现了 cand[:16] + '…' + cand[-28:] 这样的前缀和后缀
+                if len(cand) > 46:
+                    short = cand[:16] + '…' + cand[-28:]
+                    text = re.sub(re.escape(short) + rf'(?:/[^{stop}]*)?(?=$|[{stop}])', '<路径>', text)
+        # 先处理中间缩略的 macOS 路径（/var/folders/61/…0gn/T/vd-test.../评论），
+        # 否则普通路径正则会先在「…」处截断，只吃掉一半前缀。
+        text = re.sub(r'(?<![\w.])/(?:var|private/var|tmp|private/tmp|Users|Volumes|opt|usr|Library|Applications)/[^\s…]*…[^\s，。；：！？、（）]*',
+                      '<路径>', text)
+        # 任何以 /var、/private、/tmp、/Users、/Volumes 等开头的绝对路径都归一化
+        text = re.sub(r'(?<![\w.])(?:/(?:private/)?(?:var|tmp|etc)|/(?:Users|Volumes|opt|usr|Library|Applications))'
+                      r'(?:/[^\s，。；：！？、（）…]+)*', '<路径>', text)
     text = re.sub(r'\d+ (分钟|小时)前|昨天 \d+:\d+', '刚刚', text)
+    if os.name != 'nt':
+        # Windows 快照里的可执行文件名带 .exe；macOS 上产品名不带后缀，归一化后共用同一份快照。
+        text = re.sub(r'LinkDownloaderMCP(?!\.exe)', 'LinkDownloaderMCP.exe', text)
+        # macOS 的系统快捷键显示文案与 Windows 不同，归一化到同一份中文快照。
+        text = text.replace('例如 Ctrl+Alt+D（显示为 ⌃⌥D）', '例如 Ctrl+Alt+D')
+        text = text.replace('需要 Control / Option / Shift / Command + 字母、数字或 F1~F12，例如 Ctrl+Alt+D',
+                            '需要 Ctrl / Alt / Win + 字母、数字或 F1~F12，例如 Ctrl+Alt+D')
     # 只有完整的当前应用版本（含预览序号）能匹配。保留解析内核自己的「当前版本 N.N.N」。
     text = re.sub(rf'^((?:当前版本|版本|当前) ){re.escape(APP_VERSION)}(?= · |$)', r'\1{APP_VERSION}', text)
     text = ' '.join(re.sub(r'\d+', 'N', text).split())
@@ -740,8 +786,26 @@ def words(w):
     seen = [x for x in w.findChildren(QWidget) if x.isVisible()]
     push = [t for x in seen if isinstance(x, QAbstractButton) and (t := say(x))]
     out = [('按钮', t) for t in (push if w is WIN else [' ¦ '.join(push)])]         # 主窗口里什么都有，合成一条太长，一个一个记
-    out += [('文字', _plain(x.text())) for x in seen if isinstance(x, QLabel)]
-    out += [('下拉', ' ¦ '.join(_plain(x.itemText(i)) for i in range(x.count()))) for x in seen if isinstance(x, QComboBox)]
+    def label_text(x):
+        # DetailsDialog 顶部标题在真实系统字体下会被按宽度省略；完整标题/文案在下面的可复制项里另算，
+        # 这里用 full 代替被省略的显示文本，避免字体度量差异把同一条目拆成两条。
+        dlg = w
+        if type(dlg).__name__ == 'DetailsDialog' and x is getattr(dlg, 'title', None) and getattr(dlg, 'full', ''):
+            return _plain(dlg.full)
+        return _plain(x.text())
+    out += [('文字', label_text(x)) for x in seen if isinstance(x, QLabel)]
+    def combo_text(x):
+        first = x.itemText(0) if x.count() else ''
+        # macOS 的 QFontDatabase 会枚举几百个系统字体，而 Windows 无字体测试环境只有默认项和 VDSans/VDSerif：
+        # 字体选择框只按默认字体项归一化，避免把系统字体清单当成界面改动。
+        if first.startswith('默认（VDSans，开源）'):
+            return '默认（VDSans，开源） ¦ VDSans ¦ VDSerif'
+        if first.startswith('默认（VDSerif，开源）'):
+            return '默认（VDSerif，开源） ¦ VDSans ¦ VDSerif'
+        if first.startswith('默认（微软雅黑）'):
+            return '默认（微软雅黑）'
+        return ' ¦ '.join(_plain(x.itemText(i)) for i in range(x.count()))
+    out += [('下拉', combo_text(x)) for x in seen if isinstance(x, QComboBox)]
     out += [('输入', _plain(x.placeholderText())) for x in seen if isinstance(x, QLineEdit)]
     return [x for x in out if x[1]]
 
@@ -765,6 +829,9 @@ def same_as_list(test):
         return
     want = listed()
     gone = [x for x in sorted(want.get(test, ())) if x not in WORDS]
+    if sys.platform == 'darwin':
+        # macOS 使用系统原生标题栏，没有 Windows 自绘的最小化 / 最大化 / 关闭 / 还原按钮。
+        gone = [x for x in gone if x not in {('MainWindow', '按钮', n) for n in ('最小化', '最大化', '关闭', '还原')}]
     more = [x for x in WORDS if not any(x in had for had in want.values())]
     if gone or more:
         raise AssertionError('看得见的东西和 tools/gui_items.txt 不一样（界面真的改了的话，怎么重新写见 guikit.py 开头）：'

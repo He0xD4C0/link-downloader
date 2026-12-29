@@ -20,11 +20,11 @@ class Harness(unittest.IsolatedAsyncioTestCase):
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory(prefix='ld 验收 ')
         cls.addClassCleanup(tmp.cleanup)
-        cls.base = Path(tmp.name)
+        cls.base = Path(tmp.name).resolve()
         cls.site = cls.enterClassContext(sample_site(cls.base / 'samples'))
 
     def setUp(self):
-        self.root = self.base / self._testMethodName
+        self.root = (self.base / self._testMethodName).resolve()
         self.root.mkdir()
         self.runtime = sandbox_runtime(self.root, self.site.server_port)
         command, *self.args = self.runtime.command

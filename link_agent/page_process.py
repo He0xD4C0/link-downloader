@@ -1,4 +1,8 @@
-"""Windows 上的临时无窗口网页进程。只通过继承的匿名管道通信，不连接已有浏览器。"""
+"""临时无窗口网页进程（Windows / macOS）。只通过继承的匿名管道通信，不连接已有浏览器。
+
+解析进程每次起一个隔离 profile 的 headless Chrome/Edge，用匿名管道说 CDP。
+隔离的是浏览器进程和资料，不碰用户日常浏览器；请求只能去调用方给的 hosts 或代理。
+"""
 import base64
 import contextlib
 import json
@@ -6,6 +10,7 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -23,14 +28,27 @@ PROFILE = 'public-page-'
 
 
 def installed():
-    if os.name != 'nt':
-        return
-    for rel in ('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'):
-        for root in ('ProgramFiles', 'ProgramFiles(x86)'):
-            if root in os.environ:
-                exe = Path(os.environ[root]) / rel
-                if exe.is_file():
-                    return check_local(exe)
+    """找本机可用的 Chrome/Edge 主程序，并返回绝对路径。"""
+    if os.name == 'nt':
+        for rel in ('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'):
+            for root in ('ProgramFiles', 'ProgramFiles(x86)'):
+                if root in os.environ:
+                    exe = Path(os.environ[root]) / rel
+                    if exe.is_file():
+                        return check_local(exe)
+        return None
+    if sys.platform == 'darwin':
+        for app, binary in (('Google Chrome', 'Google Chrome'),
+                            ('Microsoft Edge', 'Microsoft Edge'),
+                            ('Brave Browser', 'Brave Browser')):
+            for root in ('/Applications', os.path.expanduser('~/Applications')):
+                exe = Path(root) / f'{app}.app' / 'Contents' / 'MacOS' / binary
+                # 系统浏览器主二进制自身带多个硬链接；只校验路径父目录并拒绝符号链接本身。
+                if not exe.is_symlink() and exe.is_file() and os.access(exe, os.X_OK):
+                    check_local(exe.parent)
+                    return exe
+        return None
+    return None
 
 
 def directive(proxy):
@@ -70,14 +88,58 @@ def destinations(hosts, route):
 
 
 def launch(exe, directory, routing):
-    import msvcrt
-
     # 给浏览器的启动参数没有网址、个人资料或账号。实际导航只在拦截规则准备好后发出。
-    args = [exe, '--headless=new', '--incognito', '--mute-audio', '--disable-extensions', '--disable-sync',
+    args = [os.fspath(exe), '--headless=new', '--incognito', '--mute-audio', '--disable-extensions', '--disable-sync',
             '--disable-background-networking', '--disable-background-mode', '--disable-component-update',
             '--disable-default-apps', '--no-first-run', '--no-default-browser-check', '--no-pings',
             '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
             '--remote-debugging-pipe', f'--user-data-dir={directory}', *routing]
+    if sys.platform == 'darwin':
+        # 临时无头 profile 不保存任何登录状态；让 Chromium 用内存模拟钥匙串做加密初始化，
+        # 避免在自动化测试或后台抓取时向用户登录钥匙串弹授权框。
+        args.append('--use-mock-keychain')
+    if os.name == 'nt':
+        return launch_windows(exe, directory, routing, args)
+    # POSIX（macOS / Linux）：Chrome 在 POSIX 上约定 --remote-debugging-pipe 固定读写 fd 3/4，
+    # 不是 Windows 上的 --remote-debugging-io-pipes=... 参数。用 /bin/sh 把继承的管道端 dup 到 3/4，
+    # 并在 exec 前关闭原始 fd，避免子进程多持有写端导致父进程关闭后收不到 EOF。
+    # os.pipe() 一般不会给出 3/4（0/1/2 已占用），但调用方若恰好关闭过标准流，要避开冲突。
+    incoming, write = _pipe_outside_stdio()
+    read, outgoing = _pipe_outside_stdio()
+    script = ('i=$1; o=$2; shift 2; '
+              'exec 3<&"$i" 4>&"$o"; '
+              'if [ "$i" != 3 ]; then eval "exec $i<&-"; fi; '
+              'if [ "$o" != 4 ]; then eval "exec $o>&-"; fi; '
+              'exec "$@"')
+    # 在本函数里直接分配，不再用 ExitStack 以免异常时泄漏父进程仍要使用的 write/read。
+    try:
+        cmd = ['/bin/sh', '-c', script, 'sh', str(incoming), str(outgoing), *args, 'about:blank']
+        proc = subprocess.Popen(cmd, pass_fds=(incoming, outgoing), close_fds=True, cwd=directory,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except BaseException:
+        os.close(incoming); os.close(write); os.close(read); os.close(outgoing)
+        raise
+    else:
+        os.close(incoming); os.close(outgoing)
+        return proc, read, write
+
+
+def _pipe_outside_stdio():
+    """建一对管道；若系统分配到了 Chrome 约定使用的 fd 3/4，就改到更高 fd 并关掉临时 fd。"""
+    fd_in, fd_out = os.pipe()
+    if 3 in (fd_in, fd_out) or 4 in (fd_in, fd_out):
+        # 极端情况下（闭过 stdio）dup 到 5/6，再关闭原来的 3/4，保证子进程只看到管道在 3/4。
+        import fcntl
+        new_in, new_out = fcntl.fcntl(fd_in, fcntl.F_DUPFD, 5), fcntl.fcntl(fd_out, fcntl.F_DUPFD, 5)
+        os.close(fd_in); os.close(fd_out)
+        return new_in, new_out
+    return fd_in, fd_out
+
+
+def launch_windows(exe, directory, routing, args):
+    """Windows 上用继承句柄 + --remote-debugging-io-pipes；保留原来的子进程白名单约束。"""
+    import msvcrt
+
     with contextlib.ExitStack() as child, contextlib.ExitStack() as parent:
         incoming, write = os.pipe()
         child.callback(os.close, incoming)

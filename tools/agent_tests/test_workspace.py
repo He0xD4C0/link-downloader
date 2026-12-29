@@ -1,11 +1,13 @@
 """接入仅作用于明确指定的专用下载文件夹。"""
 import base64
 import json
+import os
 import subprocess
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import skipUnless
 from unittest.mock import patch
 
 from app.ai_assistant import Assistant
@@ -156,6 +158,7 @@ class Workspace(unittest.TestCase):
         server = json.loads(assistant.snippet('json'))['mcpServers']['link_downloader']
         self.assertEqual((server['command'], server['args']), (self.command[0], []))
 
+    @skipUnless(os.name == 'nt', 'PowerShell 只在 Windows 上有')
     def test_snippets_in_a_real_powershell(self):
         """路径里有括号、&、单引号、$、中文引号：在 PowerShell 里粘贴运行，收到的还是原来的路径"""
         paths = [r'D:\下载(1)\LinkDownloaderMCP.exe', r"E:\a & b; it's $home`n\我的“软件”\LinkDownloaderMCP.exe"]

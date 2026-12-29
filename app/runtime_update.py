@@ -96,7 +96,7 @@ def deno_path():
         except OSError:
             ok = False
         if not ok:
-            _log('warning', 'YouTube 组件（deno.exe）和安装时的校验值对不上，已删除，下次解析 YouTube 时重新下载')
+            _log('warning', f'YouTube 组件（{exe_name("deno")}）和安装时的校验值对不上，已删除，下次解析 YouTube 时重新下载')
             try:
                 os.remove(DENO)
             except OSError:

@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import tempfile
-import _winapi
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import TestCase, mock, skipUnless
@@ -24,14 +23,23 @@ from link_agent.store import Store
 from .fixture import app_login
 
 
+def _link_dir(src, dst):
+    """把目录搬走后在原位置留一个链接：Windows 用 junction，macOS/Linux 用符号链接。"""
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(src), str(dst))
+    else:
+        os.symlink(src, dst)
+
+
 def default_runtime_at(folder):
-    with mock.patch.dict(os.environ, APPDATA=str(folder.parent)):
+    with mock.patch.dict(os.environ, APPDATA=str(folder.parent), VD_DATA_DIR=''):
         return default_runtime()
 
 
 class Bridge(TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='共用 设置 ')))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='共用 设置 '))).resolve()
         self.folder = self.root / 'roaming' / 'VideoDownloader'
         self.folder.mkdir(parents=True)
         self.runtime = Runtime(self.root / 'home', self.root / 'fallback', (), desktop=self.folder)
@@ -40,32 +48,35 @@ class Bridge(TestCase):
         (self.folder / 'config.json').write_text(json.dumps(fields, ensure_ascii=False), 'utf-8')
 
     def test_downloads_follow_the_app(self):
-        self.assertEqual(desktop.downloads(self.runtime), self.root / 'fallback')
-        self.assertEqual(desktop.downloads(Runtime(self.root, self.root / 'fallback', ())), self.root / 'fallback')
+        self.assertEqual(desktop.downloads(self.runtime), (self.root / 'fallback').resolve())
+        self.assertEqual(desktop.downloads(Runtime(self.root, self.root / 'fallback', ())), (self.root / 'fallback').resolve())
         chosen = self.root / '我的 下载'
         self.config(download_dir=str(chosen))
         self.assertEqual(desktop.downloads(self.runtime), chosen.resolve() / 'AI 下载')
-        for bad in (r'\\\\server\\share', '相对目录', '', 7, None, 'x' + chr(0)):
+        for bad in (r'\\server\share', '相对目录', '', 7, None, 'x' + chr(0)):
             with self.subTest(bad=bad):
                 self.config(download_dir=bad)
-                self.assertEqual(desktop.downloads(self.runtime), self.root / 'fallback')
+                self.assertEqual(desktop.downloads(self.runtime), (self.root / 'fallback').resolve())
         # 不少人把下载文件夹搬到别的盘，原地留一个链接
         moved = self.root / '另一个盘'
         moved.mkdir()
-        _winapi.CreateJunction(str(moved), str(chosen))
+        _link_dir(moved, chosen)
         try:
             self.config(download_dir=str(chosen))
             self.assertEqual(desktop.downloads(self.runtime), moved.resolve() / 'AI 下载')
         finally:
-            chosen.rmdir()
+            if os.path.islink(chosen):
+                os.unlink(chosen)
+            else:
+                chosen.rmdir()
 
     def junction(self, place):
         """把一个文件夹搬到「另一个盘」，原处留个链接，和用 mklink /J 搬家一样"""
         moved = self.root / '搬过去的' / place.name
         moved.parent.mkdir(exist_ok=True)
         place.rename(moved)
-        _winapi.CreateJunction(str(moved), str(place))
-        self.addCleanup(place.rmdir)
+        _link_dir(moved, place)
+        self.addCleanup(lambda: os.unlink(place) if os.path.islink(place) else place.rmdir())
         return moved
 
     def test_data_folder_moved_away(self):
@@ -73,7 +84,7 @@ class Bridge(TestCase):
         from app import secure_store
         row = b'\t'.join((b'.bilibili.com', b'TRUE', b'/', b'TRUE', b'0', b'SESSDATA', b'x' * 20)) + b'\n'
         app_login(self.folder, 'bilibili.com', row)
-        exe = self.folder / 'runtime' / 'deno.exe'
+        exe = self.folder / 'runtime' / ('deno.exe' if os.name == 'nt' else 'deno')
         exe.parent.mkdir()
         exe.write_bytes(b'deno')
         exe.with_name('runtime.json').write_text(json.dumps({'deno': {'sha256': hashlib.sha256(b'deno').hexdigest()}}))
@@ -83,7 +94,7 @@ class Bridge(TestCase):
             self.assertTrue(desktop.shares_login(self.folder))
             self.assertEqual(desktop.saved_proxy(self.folder), 'http://127.0.0.1:7890')
             self.assertEqual(desktop.downloads(self.runtime), (self.root / '下载').resolve() / 'AI 下载')
-            self.assertEqual(desktop.deno(self.folder), (moved or self.folder).resolve() / 'runtime' / 'deno.exe')
+            self.assertEqual(desktop.deno(self.folder), ((moved or self.folder).resolve() / 'runtime' / ('deno.exe' if os.name == 'nt' else 'deno')))
             self.assertEqual([c.name for c in local_login.site_login(self.runtime, '哔哩哔哩')], ['SESSDATA'])
         instance = SingleInstance(name_for(str(self.folder)))       # 软件和助手靠同一个路径认出对方，不能一边换了一边没换
         self.addCleanup(instance.close)
@@ -99,7 +110,7 @@ class Bridge(TestCase):
         user.mkdir()
         moved = self.junction(user)
         with mock.patch.object(Path, 'home', return_value=user), mock.patch('app.single_instance.is_standard', return_value=True), \
-                mock.patch.dict(os.environ, APPDATA=str(self.folder.parent)):
+                mock.patch.dict(os.environ, APPDATA=str(self.folder.parent), VD_DATA_DIR=''):
             runtime = default_runtime()
             self.assertEqual((runtime.home, runtime.desktop), (moved.resolve() / '.link-downloader', self.folder))
             with mock.patch.dict(os.environ):
@@ -109,8 +120,9 @@ class Bridge(TestCase):
             done.parent.mkdir(parents=True)
             done.write_bytes(b'x')
             report, = verify_files([{'path': str(done), '_stamp': identity(done)}])
-            self.assertEqual((report['availability'], report['path']),
-                             ('available', r'%USERPROFILE%\Downloads\链接解析下载器\AI 下载\下载 - 样品\视频.mp4'))
+            marker = '%USERPROFILE%' if os.name == 'nt' else '$HOME'
+            expected = Path(marker) / Path('Downloads') / '链接解析下载器' / 'AI 下载' / '下载 - 样品' / '视频.mp4'
+            self.assertEqual((report['availability'], Path(report['path'])), ('available', expected))
             self.junction(moved / '.link-downloader')               # 记录自己的文件夹是链接的，照旧不用
             with self.assertRaises(Problem):
                 default_runtime().prepare()
@@ -125,25 +137,32 @@ class Bridge(TestCase):
         self.assertTrue(desktop.shares_login(self.folder))
 
     def test_places_do_not_depend_on_appdata_redirection(self):
-        with mock.patch.dict(os.environ, APPDATA=str(self.folder.parent)):
+        with mock.patch.dict(os.environ, APPDATA=str(self.folder.parent), VD_DATA_DIR=''):
             isolated = default_runtime()
         self.assertEqual((isolated.home, isolated.desktop), (self.folder / 'ai', self.folder))
-        real = os.path.join(os.environ['USERPROFILE'], 'AppData', 'Roaming')
-        with mock.patch.dict(os.environ, APPDATA=real), mock.patch('app.single_instance.is_standard', return_value=True):
-            normal = default_runtime()
-        self.assertNotIn('AppData', str(normal.home))
-        self.assertNotIn('AppData', str(normal.chat))
+        if os.name == 'nt':
+            real = os.path.join(os.environ['USERPROFILE'], 'AppData', 'Roaming')
+            with mock.patch.dict(os.environ, APPDATA=real), mock.patch('app.single_instance.is_standard', return_value=True):
+                normal = default_runtime()
+            self.assertNotIn('AppData', str(normal.home))
+            self.assertNotIn('AppData', str(normal.chat))
+        else:
+            with mock.patch('app.single_instance.is_standard', return_value=True):
+                env = {k: v for k, v in os.environ.items() if k not in ('APPDATA', 'VD_DATA_DIR')}
+                with mock.patch.dict(os.environ, env, clear=True):
+                    normal = default_runtime()
         self.assertNotIn(normal.home, normal.chat.parents)
+        self.assertNotIn(normal.chat, normal.home.parents)
 
     def test_youtube_component_must_match_the_apps_record(self):
         self.assertEqual(desktop.js_runtimes(self.runtime), {})
-        exe = self.folder / 'runtime' / 'deno.exe'
+        exe = self.folder / 'runtime' / ('deno.exe' if os.name == 'nt' else 'deno')
         exe.parent.mkdir()
         exe.write_bytes(b'sample')
         meta = exe.with_name('runtime.json')
         self.assertIsNone(desktop.deno(self.folder))
         meta.write_text(json.dumps({'deno': {'sha256': hashlib.sha256(b'sample').hexdigest()}}), 'utf-8')
-        self.assertEqual(desktop.deno(self.folder), exe)
+        self.assertEqual(desktop.deno(self.folder), exe.resolve())
         exe.write_bytes(b'changed')
         self.assertIsNone(desktop.deno(self.folder))
         self.assertEqual(exe.read_bytes(), b'changed')          # 只是不用，不替软件删

@@ -3,10 +3,8 @@
 软件的数据目录只看不改：不触发设置迁移，不换上待生效的内核，校验不过就当没有，也不删除。
 """
 import base64
-import ctypes
 import json
 import os
-from ctypes import wintypes
 from pathlib import Path
 
 from app import secure_store
@@ -49,7 +47,7 @@ def downloads(runtime):
     chosen = settings(runtime.desktop).get('download_dir')
     if isinstance(chosen, str) and os.path.isabs(chosen):
         try:
-            return check_local(Path(chosen).resolve()) / FOLDER
+            return check_local(real(Path(chosen))) / FOLDER
         except (Problem, OSError, ValueError):
             pass
     return real(runtime.output.parent) / runtime.output.name
@@ -65,7 +63,7 @@ def use_kernel(folder):
 def deno(folder):
     """软件下载好的 YouTube 组件。和软件安装它时记下的校验值一致才用，否则返回 None。"""
     try:
-        path = check_local(real(folder) / 'runtime' / 'deno.exe')
+        path = check_local(real(folder) / 'runtime' / ('deno.exe' if os.name == 'nt' else 'deno'))
         expected = json.loads(read_regular(path.with_name('runtime.json'), 65536))['deno']['sha256']
         info = path.stat()
         if media_digest(path, (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)) == expected:
@@ -87,17 +85,25 @@ def js_runtimes(runtime):
 
 def app_open(folder, *, ask=False):
     """软件开着没有。ask：顺便请它接手下载，这样关掉 AI 工具也不会断。"""
-    if not folder or os.name != 'nt':
+    if not folder:
         return False
-    from app.single_instance import ai_event
+    if os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        from app.single_instance import ai_event
 
-    kernel = ctypes.WinDLL('kernel32')
-    kernel.OpenEventW.argtypes, kernel.OpenEventW.restype = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR), wintypes.HANDLE
-    kernel.SetEvent.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    handle = kernel.OpenEventW(2, False, ai_event(str(folder)))      # 2 = EVENT_MODIFY_STATE
-    if not handle:
+        kernel = ctypes.WinDLL('kernel32')
+        kernel.OpenEventW.argtypes, kernel.OpenEventW.restype = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR), wintypes.HANDLE
+        kernel.SetEvent.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenEventW(2, False, ai_event(str(folder)))      # 2 = EVENT_MODIFY_STATE
+        if not handle:
+            return False
+        try:
+            return not ask or bool(kernel.SetEvent(handle))
+        finally:
+            kernel.CloseHandle(handle)
+    from app.single_instance import name_for, peer_running, request_ai
+    name = name_for(str(folder))
+    if not peer_running(name):
         return False
-    try:
-        return not ask or bool(kernel.SetEvent(handle))
-    finally:
-        kernel.CloseHandle(handle)
+    return request_ai(name) if ask else True

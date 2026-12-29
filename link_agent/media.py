@@ -151,6 +151,34 @@ def video_ext(vcodec, acodec):
             and acodec in ('aac', 'none', 'alac', 'mp3', 'ac3', 'eac3') else 'mkv')
 
 
+def _write_id3_tags(path, tags):
+    """为 MP3 写入规范的 ID3v2.3 标签（USLT 歌词帧等）。
+
+    FFmpeg 9.0 的 id3v2enc 把 `lyrics` 映射成 USLT 键后，却把它落成 TXXX:USLT，播放器
+    读不到标准 USLT 歌词帧。这里用 mutagen 原地修改文件头（保留同一 inode 与 birthtime，
+    不影响 Stage.create 的所有权核对），确保 lib_id3v23 且 USLT / TIT2 / TPE1 / TALB 正确。
+    """
+    from mutagen.id3 import ID3, TALB, TIT2, TPE1, USLT
+    with open(path, 'r+b') as stream:
+        try:
+            file = ID3(stream)
+        except Exception:  # noqa: BLE001 - 极少数没有有效 ID3 头时新建
+            stream.seek(0)
+            file = ID3()
+        # 清掉 FFmpeg 误写的 TXXX:USLT / 旧 USLT，再从规范帧重新写入
+        for key in list(file.keys()):
+            if key == 'USLT' or key.startswith('USLT:') or key == 'TXXX:USLT':
+                del file[key]
+        for frame, key in ((TIT2, 'title'), (TPE1, 'artist'), (TALB, 'album')):
+            if key in tags:
+                file.setall(frame.__name__, [frame(encoding=1, text=[tags[key]])])
+        if 'lyrics' in tags:
+            file.setall('USLT', [USLT(encoding=1, lang='und', desc='', text=tags['lyrics'])])
+        file.update_to_v23()
+        stream.seek(0)
+        file.save(stream, v2_version=3)
+
+
 def render(runtime, paths, stage, option, progress, stopped):
     """原音轨只复制。视频根据编码选封装，不降画质、不以别的档位代替。"""
     sources = [probe(runtime, path) for path in paths]
@@ -191,7 +219,8 @@ def render(runtime, paths, stage, option, progress, stopped):
     for args in inputs:
         cmd += args
     cmd += [*mapping, '-map_metadata', '-1', '-map_chapters', '-1', *codec]
-    for key, value in option.get('_tags', {}).items():
+    tags = option.get('_tags') or {}
+    for key, value in tags.items():
         cmd += ['-metadata', f'{key}={value}']
     if ext == 'mp3':
         cmd += ['-id3v2_version', '3']          # 2.3 版老播放器、资源管理器都认
@@ -203,6 +232,8 @@ def render(runtime, paths, stage, option, progress, stopped):
         with stage.create(dest):
             ffmpeg_runner.run_ffmpeg(cmd, render_path=str(dest), duration=video['duration'],
                                      on_progress=progress, should_stop=stopped)
+            if ext == 'mp3' and tags:
+                _write_id3_tags(dest, tags)
     except RuntimeError:
         raise Problem('conversion', 'FFmpeg 处理失败，请检查源文件是否完整及磁盘空间。') from None
     actual = probe(runtime, dest)

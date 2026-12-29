@@ -1112,7 +1112,8 @@ class SettingsPanel(ui.Overlay):
     def _ai_usable(self):
         if self.win.ai.installed():
             return True
-        ui.alert(self.win, '下载助手不见了', '软件文件夹里的 LinkDownloaderMCP.exe 没有了，多半是被杀毒软件删掉了，AI 工具会连不上。\n\n'
+        name = 'LinkDownloaderMCP.exe' if sysplat.IS_WIN else 'LinkDownloaderMCP'
+        ui.alert(self.win, '下载助手不见了', f'软件文件夹里的 {name} 没有了，多半是被杀毒软件删掉了，AI 工具会连不上。\n\n'
                  '请在杀毒软件里恢复它、加到信任，或者重新安装软件。')
         return False
 
@@ -1129,7 +1130,8 @@ class SettingsPanel(ui.Overlay):
                 ui.alert(self.win, '对话文件夹没有准备好', f'{e}\n\n{ai.folder}')
                 return
             log('warning', f'对话文件夹里的说明没有更新（{type(e).__name__}）')       # 原来的照样能用，先打开
-        os.startfile(ai.folder)
+        if not sysplat.open_path(ai.folder):
+            log('warning', f'无法打开对话文件夹：{ai.folder}')
         self.refresh_ai()
         if kept:            # 资源管理器会盖住窗口，写在这一行里，回来还看得到
             self.ai_desc.set_status(f'{ai.folder}\n{"、".join(kept)} 改过，没有动。想换成软件自带的，删掉它再点一次「打开」')
@@ -1168,7 +1170,8 @@ class SettingsPanel(ui.Overlay):
         folder = self.win.ai.output()
         try:
             os.makedirs(folder, exist_ok=True)
-            os.startfile(folder)
+            if not sysplat.open_path(folder):
+                self.win.notify(f'打不开 {folder}', 'error')
         except OSError:
             self.win.notify(f'打不开 {folder}', 'error')
 
@@ -1300,9 +1303,14 @@ class SettingsPanel(ui.Overlay):
                 folder = os.path.join(getattr(sys, '_MEIPASS', ROOT), 'notices')
                 try:
                     texts = []
-                    for name in ('windows', 'common'):
-                        with open(os.path.join(folder, name + '.txt'), encoding='utf-8') as f:
+                    for name in ('windows', 'common', 'android'):
+                        path = os.path.join(folder, name + '.txt')
+                        if not os.path.isfile(path):
+                            continue
+                        with open(path, encoding='utf-8') as f:
                             texts.append(f.read())
+                    if not texts:
+                        raise OSError('notices missing')
                     reader.setPlainText('\n\n'.join(texts))
                 except (OSError, UnicodeError):
                     reader.setPlainText('随包许可文件不完整，请检查安装目录里的 notices 文件夹。')

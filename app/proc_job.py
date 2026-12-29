@@ -129,7 +129,11 @@ def install():
 
 
 def _install_posix():
-    """macOS / Linux：每个子进程自己一个进程组，退出时整组结束。"""
+    """macOS / Linux：每个子进程自己一个进程组，退出时整组结束。
+
+    独立进程组保证：宿主进程退出/被结束（如 MCP 客户端按进程组终止 server）时，
+    仍能按各自的 pgid 追踪与清理子进程树，也避免子进程误收父进程终端信号。
+    """
     global _posix_installed
     if _posix_installed:
         return True
@@ -231,6 +235,12 @@ def stay_awake():
     自己睡着（屏幕照常会关）；没有数据在传了就不再叫，该睡还是会睡。"""
     if os.name == 'nt':
         ctypes.windll.kernel32.SetThreadExecutionState(1)        # ES_SYSTEM_REQUIRED
+    elif sys.platform == 'darwin':
+        try:
+            subprocess.Popen(['caffeinate', '-i', '-t', '60'], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        except OSError:
+            pass
 
 
 @contextmanager

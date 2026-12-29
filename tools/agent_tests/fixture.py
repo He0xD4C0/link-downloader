@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -16,12 +17,15 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / 'ffmpeg'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+EXE = '.exe' if os.name == 'nt' else ''
 
 
 def isolated_env(root):
     keep = ('SystemRoot', 'WINDIR', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData',
             'SystemDrive', 'PATHEXT', 'COMSPEC', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE')
     env = {k: os.environ[k] for k in keep if k in os.environ}
+    if os.environ.get('VD_TEST_SANDBOX') == '1':
+        env['VD_TEST_SANDBOX'] = '1'
     dirs = dict(HOME='user', USERPROFILE='user', LOCALAPPDATA='local', APPDATA='roaming',
                 CODEX_HOME='codex', CLAUDE_CONFIG_DIR='claude', TEMP='tmp', TMP='tmp')
     for key, directory in dirs.items():
@@ -31,18 +35,20 @@ def isolated_env(root):
     # Windows 按 USERPROFILE 查询标准目录。缺少它们时 Chromium 无法区分临时与默认资料目录。
     for child in ('Local', 'Roaming'):
         (root/'user/AppData'/child).mkdir(parents=True, exist_ok=True)
-    env.update(PATH=os.path.join(os.environ['SystemRoot'], 'System32'), PYTHONUTF8='1',
-               PYTHONDONTWRITEBYTECODE='1', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+    path = os.path.join(os.environ['SystemRoot'], 'System32') if os.name == 'nt' else os.environ.get('PATH', '/usr/bin:/bin:/usr/sbin:/sbin')
+    env.update(PATH=path, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1',
+               GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-               DISABLE_TELEMETRY='1', NO_COLOR='1')
+               DISABLE_TELEMETRY='1', NO_COLOR='1', VD_TEST_SANDBOX='1')
     return env
 
 
 def reported_path(root, receipt):
     """隔离账户的回执只返回资源管理器可识别的路径变量。"""
+    marker = '%USERPROFILE%' if os.name == 'nt' else '$HOME'
     name = Path(receipt['path'])
-    assert name.parts[0] == '%USERPROFILE%' and '..' not in name.parts
-    path = root / 'user' / name.relative_to('%USERPROFILE%')
+    assert name.parts[0] == marker and '..' not in name.parts
+    path = root / 'user' / name.relative_to(marker)
     assert root/'user/Downloads/链接解析下载器/AI 下载' in path.resolve(strict=True).parents
     assert receipt['availability'] == 'available' and path.stat().st_size == receipt['bytes']
     return path
@@ -60,9 +66,10 @@ def app_login(desktop, domain=None, raw=b'', *, share=True):
 def sandbox_runtime(base, port):
     """测试用的助手：记录、成品和「软件的数据目录」都在 base 里，只认本机的自制站点。"""
     from link_agent.runtime import Runtime
+    base = Path(base).resolve()
     command = (sys.executable, '-I', '-B', str(Path(__file__).with_name('host.py')), str(port), str(base))
     return Runtime(base / 'db', base / 'files', command, sample_origin=f'http://127.0.0.1:{port}',
-                   desktop=base / 'app' / 'VideoDownloader', chat=base / 'chat')
+                   desktop=base / 'app' / 'VideoDownloader', chat=base / 'chat', sandbox=True)
 
 
 @contextlib.contextmanager
@@ -90,14 +97,24 @@ def open_app(runtime, *, helps=True):
         instance.close()
 
 
+def _tool(name):
+    path = BIN / (name + EXE)
+    if path.is_file():
+        return str(path)
+    found = shutil.which(name)
+    if not found:
+        raise FileNotFoundError(f'{name} 不存在：请安装 FFmpeg/ffprobe 或准备项目 ffmpeg 文件夹')
+    return found
+
+
 def ffmpeg(folder, *args):
-    subprocess.run([BIN / 'ffmpeg.exe', '-nostdin', '-hide_banner', '-loglevel', 'error',
+    subprocess.run([_tool('ffmpeg'), '-nostdin', '-hide_banner', '-loglevel', 'error',
                     '-threads', '2', *args], cwd=folder, check=True, stdin=subprocess.DEVNULL,
                    timeout=45, creationflags=NO_WINDOW)
 
 
 def streams(path):
-    data = subprocess.check_output([BIN / 'ffprobe.exe', '-v', 'error', '-show_entries',
+    data = subprocess.check_output([_tool('ffprobe'), '-v', 'error', '-show_entries',
                                     'stream=codec_type,codec_name,width,height:format=duration',
                                     '-of', 'json', path], timeout=15, creationflags=NO_WINDOW)
     return json.loads(data)

@@ -26,10 +26,12 @@ _CHUNK = 30000              # 单个命令行参数的字符数（远小于 ARG_
 def available():
     """钥匙串能不能用：系统里有 security 命令，并且当前不是测试沙箱环境。
 
-    测试沙箱会设置 APPDATA（见 tools/testkit.py）；此时不碰真实登录钥匙串，
+    测试沙箱会设置 APPDATA 或 VD_TEST_SANDBOX（见 tools/testkit.py 与 tools/agent_tests）；此时不碰真实登录钥匙串，
     避免自动化测试在用户电脑上弹钥匙串授权框。正常启动（无 APPDATA）使用真实钥匙串。
     """
     if sys.platform != 'darwin' or not _security_exists():
+        return False
+    if (os.environ.get('VD_TEST_SANDBOX') or '').strip() == '1':
         return False
     if (os.environ.get('APPDATA') or '').strip():
         return False

@@ -640,12 +640,24 @@ class PanCard(Card):
                 self.win.notify('系统没有默认的磁链应用，可点「其他应用打开」选择磁链工具', 'error')
             return
         # 磁链作为一个参数，不经过命令解释器，不修改系统关联。
-        exe, _ = QFileDialog.getOpenFileName(self.win, '选择已安装的磁链工具', os.environ.get('ProgramFiles', ''),
-                                             '应用程序 (*.exe)')
+        if sysplat.IS_WIN:
+            start_dir = os.environ.get('ProgramFiles', '')
+            file_filter = '应用程序 (*.exe)'
+        elif sysplat.IS_MAC:
+            start_dir = '/Applications'
+            file_filter = '应用程序 (*.app) (*)'
+        else:
+            start_dir = os.path.expanduser('~')
+            file_filter = '可执行文件 (*)'
+        exe, _ = QFileDialog.getOpenFileName(self.win, '选择已安装的磁链工具', start_dir, file_filter)
         if not exe:
             return
-        if not (os.path.isabs(exe) and exe.lower().endswith('.exe') and os.path.isfile(exe)):
-            self.win.notify('请选择磁链工具的 .exe 程序', 'error')
+        if sysplat.IS_MAC and exe.lower().endswith('.app'):
+            exe = os.path.join(exe, 'Contents', 'MacOS', os.path.splitext(os.path.basename(exe))[0])
+        valid = os.path.isabs(exe) and os.path.isfile(exe) and (
+            exe.lower().endswith('.exe') if sysplat.IS_WIN else os.access(exe, os.X_OK))
+        if not valid:
+            self.win.notify('请选择可执行程序' if not sysplat.IS_WIN else '请选择磁链工具的 .exe 程序', 'error')
             return
         started, _ = QProcess.startDetached(exe, [raw], os.path.dirname(exe))
         if not started:

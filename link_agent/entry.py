@@ -91,6 +91,8 @@ def dispatch(runtime, args):
         from .worker import run_queue
         return run_queue(runtime, by_app=args[0] != 'drain', resume=args[0] == 'app-resume')
     if not args or args == ['serve']:
+        from app import proc_job
+        proc_job.install()
         from .server import make_server
         from .store import Store
         make_server(Store(runtime)).run()

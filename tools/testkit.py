@@ -19,7 +19,21 @@ if os.environ.get('VD_BARE'):
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = '.exe' if os.name == 'nt' else ''      # 和 app/config.py 的 exe_name 一样（这里还不能导入 app）
-PROGRAMS = {'ffmpeg': os.path.join(ROOT, 'ffmpeg', 'ffmpeg' + EXE), 'node': shutil.which('node') or r'D:\AI\nodejs\node.exe'}
+
+
+def _program(name):
+    """测试用的外部程序：优先项目里自带的 ffmpeg 文件夹，其次系统 PATH。"""
+    bundled = os.path.join(ROOT, 'ffmpeg', name + EXE)
+    if os.path.isfile(bundled):
+        return bundled
+    if os.name != 'nt':
+        found = shutil.which(name)
+        if found:
+            return found
+    return bundled
+
+
+PROGRAMS = {'ffmpeg': _program('ffmpeg'), 'node': shutil.which('node') or r'D:\AI\nodejs\node.exe'}
 BRIDGE = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'python')       # 手机版的 Python（android_bridge、cloud_bridge）
 _box = None
 
@@ -32,6 +46,8 @@ def sandbox():
         _box = tempfile.mkdtemp(prefix='vd-test-')
         atexit.register(shutil.rmtree, _box, True)
         os.environ['APPDATA'] = _box
+        # 测试沙箱明确标记：macOS 下不访问真实钥匙串，也不退化为明文（见 app/secure_store.py）。
+        os.environ['VD_TEST_SANDBOX'] = '1'
         if ROOT not in sys.path:
             sys.path.insert(0, ROOT)
         # 项目文件夹里可能有旧版留下的数据。数据文件夹是空的，config.py 就会去那里搬；B站 登录的旧文件搬完还会删掉。

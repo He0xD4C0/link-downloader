@@ -1,4 +1,4 @@
-"""跨进程账本。短期资源和成品路径只以当前 Windows 用户的 DPAPI 密文存储。"""
+"""跨进程账本。短期资源和成品路径只以当前系统用户的本地密文存储。"""
 import contextlib
 import hashlib
 import json
@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 import time
 
-from app.secure_store import dpapi
+from app import local_secret
 
 from .catalog import public, select
 from .desktop import app_open, downloads
@@ -40,14 +40,14 @@ CREATE TABLE IF NOT EXISTS runner(id INTEGER PRIMARY KEY CHECK(id=1), by_app INT
 
 
 def seal(data):
-    return dpapi(json.dumps(data, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode(), True)
+    return local_secret.seal(json.dumps(data, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode())
 
 
 def unseal(data):
     try:
-        return json.loads(dpapi(data, False))
+        return json.loads(local_secret.unseal(data))
     except (ValueError, OSError, TypeError):
-        raise Problem('unreadable', '无法读取此 Windows 用户的本地任务，请重新解析。') from None
+        raise Problem('unreadable', '无法读取当前用户的本地任务，请重新解析。') from None
 
 
 def lookup(db, job_id, *, state_only=False):

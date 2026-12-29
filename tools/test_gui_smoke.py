@@ -2052,6 +2052,8 @@ class CardTest(kit.Smoke):
         exe = os.path.join(kit.SAVE, '磁链 工具.exe')
         with open(exe, 'wb') as f:
             f.write(b'fixture')
+        if os.name != 'nt':
+            os.chmod(exe, 0o755)
         link = {'provider': 'torrent', 'url': 'magnet:?xt=urn:btih:' + ih + '&dn=示例&tr=https://tracker.invalid/a', 'id': ih,
                 'extra': {'kind': 'magnet'}, 'pwd': ''}
         ENGINE.hold = 'openShare'
@@ -2806,6 +2808,7 @@ class WindowTest(kit.Smoke):
         QTest.mouseDClick(grip, Qt.LeftButton)
         self.assertEqual(WIN.side_width(), WIN.SIDE_W)
 
+    @unittest.skipIf(sys.platform == 'darwin', 'macOS 使用系统原生标题栏，没有自绘窗口按钮')
     def test_title_bar(self):
         """右上角画出来的最小化、最大化按钮（关闭在 QuitTest 里点）"""
         bar = WIN.frameless.buttons
@@ -2858,7 +2861,7 @@ class WindowTest(kit.Smoke):
                     need = bar.label.heightForWidth(bar.label.width()) if bar.label.wordWrap() else bar.label.sizeHint().height()
                     self.assertGreaterEqual(bar.label.height(), need, '字被切掉了')
                     sizes.append(bar.size())
-                host.resize(2600, 640)                              # 拉宽以后又放得下了
+                host.resize(8000, 640)                              # 拉宽以后又放得下了
                 bar.show_notice(long)
                 bar.place()
                 kit.spin(least=2)

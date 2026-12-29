@@ -7,3 +7,4 @@ pyinstaller==6.22.3
 requests==2.34.2
 segno==1.6.6
 zxing-cpp==3.2.2
+mcp==2.4.0

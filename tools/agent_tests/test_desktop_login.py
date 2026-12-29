@@ -47,7 +47,7 @@ bilibili.save_cookies([site_login._to_cookie(sample('bilibili.com', 'SESSDATA'))
 class DesktopLogin(TestCase):
     def test_after_original_process_has_exited(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             env = isolated_env(root)
             appdata = root / 'roaming' / 'VideoDownloader'
             runtime = Runtime(root / 'state', root / 'out', (), desktop=appdata)

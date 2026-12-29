@@ -2,18 +2,25 @@
 import asyncio
 import contextlib
 import json
+import shutil
 import subprocess
 from types import SimpleNamespace
 from unittest import mock
 
 from link_agent import media
 
-from .fixture import BIN, NO_WINDOW, ffmpeg, streams
+from .fixture import NO_WINDOW, _tool, ffmpeg, streams
 from .test_mcp import Harness
 
 
+def ffmpeg_encoders():
+    out = subprocess.check_output([_tool('ffmpeg'), '-hide_banner', '-encoders'],
+                                  creationflags=NO_WINDOW, timeout=15).decode('utf-8', 'replace')
+    return {line.split()[1] for line in out.splitlines() if line.strip() and len(line.split()) > 1}
+
+
 def audio_packets(path):
-    out = subprocess.check_output([BIN / 'ffprobe.exe', '-v', 'error', '-select_streams', 'a:0',
+    out = subprocess.check_output([_tool('ffprobe'), '-v', 'error', '-select_streams', 'a:0',
                                    '-show_packets', '-show_data_hash', 'sha256', '-show_entries', 'packet=data_hash',
                                    '-of', 'json', path], creationflags=NO_WINDOW, timeout=12)
     return [pkt['data_hash'] for pkt in json.loads(out)['packets']]
@@ -26,16 +33,26 @@ class Formats(Harness):
         folder = cls.base/'samples'
         for ext, codec in [('flac', 'flac'), ('wav', 'pcm_s16le'), ('opus', 'libopus'), ('mp3', 'libmp3lame')]:
             ffmpeg(folder, '-i', 'sound.m4a', '-c:a', codec, f'tone.{ext}')
+        # 本机 Homebrew FFmpeg 可能没有 libvorbis，此时回退到内置 vorbis 编码器（双声道 + strict -2）。
+        has_libvorbis = 'libvorbis' in ffmpeg_encoders()
+        vorbis_args = ['-c:a', 'libvorbis'] if has_libvorbis else ['-c:a', 'vorbis', '-strict', '-2', '-ac', '2']
         ffmpeg(folder, '-i', 'low.mp4', '-vf', 'scale=320:180', '-threads', '2', '-c:v', 'libvpx',
-               '-deadline', 'realtime', '-c:a', 'libvorbis', 'motion.webm')
+               '-deadline', 'realtime', *vorbis_args, 'motion.webm')
         ffmpeg(folder, '-i', 'low.mp4', '-vf', 'scale=360:640,setsar=1', '-threads', '2', '-c:v', 'libx264',
                '-c:a', 'copy', '-movflags', '+faststart', 'vertical.mp4')
         # 声音比画面短一截的视频，网上不少见
-        for name, how in [('brief.mp4', ('libx264', 'aac')), ('brief.webm', ('libvpx', 'libvorbis'))]:
+        for name, how in [('brief.mp4', ('libx264', 'aac')), ('brief.webm', ('libvpx', 'vorbis'))]:
+            audio_args = ['-c:a', 'libopus'] if how[1] == 'vorbis' else ['-c:a', how[1]]
+            if how[1] == 'vorbis':
+                audio_args = vorbis_args
             ffmpeg(folder, '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12:duration=6', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
-                   '-c:v', how[0], '-pix_fmt', 'yuv420p', '-deadline', 'realtime', '-c:a', how[1], '-threads', '2', name)
+                   '-c:v', how[0], '-pix_fmt', 'yuv420p', '-deadline', 'realtime', *audio_args, '-threads', '2', name)
         for ext in ('jpg', 'webp', 'gif', 'avif'):
-            ffmpeg(folder, '-i', '1.png', '-frames:v', '1', '-threads', '2', 'still.' + ext)
+            if ext == 'webp' and 'libwebp' not in ffmpeg_encoders() and shutil.which('cwebp'):
+                subprocess.run([shutil.which('cwebp'), str(folder / '1.png'), '-o', str(folder / 'still.webp')],
+                               check=True, stdin=subprocess.DEVNULL, timeout=30, creationflags=NO_WINDOW)
+            else:
+                ffmpeg(folder, '-i', '1.png', '-frames:v', '1', '-threads', '2', 'still.' + ext)
             cls.site.media['/file-' + ext + '.png'] = (folder/('still.' + ext)).read_bytes()
         ffmpeg(folder, '-f', 'lavfi', '-i', 'testsrc2=size=320x180', '-frames:v', '1', '-threads', '1', 'photo.jpg')
         payload = (folder/'photo.jpg').read_bytes()

@@ -1,7 +1,11 @@
-"""同卷暂存，Windows 不覆盖的目录改名一次交付作品和附件。"""
+"""同卷暂存，Windows / macOS 不覆盖的目录改名一次交付作品和附件。"""
 import contextlib
+import ctypes
+import ctypes.util
+import errno
 import os
 import secrets
+import sys
 import time
 from pathlib import Path
 
@@ -11,14 +15,39 @@ from .store import INTERRUPTED, seal, unseal
 
 # 刚写好的文件常被杀毒软件、搜索索引、同步盘短暂开着，Windows 这时不让改名。和软件自己下载时一样，共等十秒左右
 WAITS = (.3, .7, 1.5, 3, 5)
-LONGEST = 259       # Windows 上完整路径最多这么长
+LONGEST = 259       # 完整路径上限（与 Windows 兼容的保守值）
 OCCUPIED = '文件已经下好，但一直被别的程序占着（多半是杀毒软件或同步盘），没能改成正式的文件夹名。先放在原处，可以直接用。'
+RENAME_EXCL = 0x00000004       # macOS renamex_np 排他标志：目标已存在时失败，不覆盖
+
+
+def _rename_exclusive(source, target):
+    """排他改名：目标已存在时抛 FileExistsError，绝不覆盖。"""
+    if sys.platform == 'darwin':
+        try:
+            libc = ctypes.CDLL(ctypes.util.find_library('c') or '/usr/lib/libSystem.B.dylib', use_errno=True)
+            fn = getattr(libc, 'renamex_np', None)
+            if fn is not None:
+                fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+                fn.restype = ctypes.c_int
+                if fn(os.fsencode(source), os.fsencode(target), RENAME_EXCL) == 0:
+                    return None
+                err = ctypes.get_errno()
+                if err == errno.EEXIST:
+                    raise FileExistsError(errno.EEXIST, os.strerror(err), str(target))
+                if err in (errno.EACCES, errno.EPERM):
+                    raise PermissionError(err, os.strerror(err), str(source))
+                raise OSError(err, os.strerror(err), str(source))
+        except AttributeError:
+            pass
+    if os.path.lexists(target):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+    os.rename(source, target)
 
 
 def move(source, target):
     for wait in (*WAITS, None):
         try:
-            return os.rename(source, target)
+            return _rename_exclusive(source, target)
         except PermissionError:
             if wait is None:
                 raise
@@ -31,8 +60,11 @@ def identity(path):
 
 
 def owner(st):
-    # 文件还在写时，大小和最后写入时间会变。Windows 创建时间不随写入改变。
-    return [st.st_dev, st.st_ino, st.st_birthtime_ns]
+    # 文件还在写时，大小和最后写入时间会变。创建时间（birthtime）不随写入改变。
+    birth = getattr(st, 'st_birthtime_ns', None)
+    if birth is None:
+        birth = int(round(getattr(st, 'st_birthtime', getattr(st, 'st_ctime', 0)) * 1_000_000_000))
+    return [st.st_dev, st.st_ino, birth]
 
 
 def cleanup(work, expected, owned):
@@ -90,9 +122,10 @@ def verify_files(records):
         record['availability'] = 'unverified'
         if not stamp or '..' in path.parts:
             continue
-        # 对话可能经过远端模型。用资源管理器能直接识别的变量代替本机用户目录。
+        # 对话可能经过远端模型。用系统能识别的变量代替本机用户目录（Windows: %USERPROFILE%，macOS/Linux: $HOME）。
         home = next((h for h in (Path.home(), real(Path.home())) if path.is_relative_to(h)), None)
-        record['path'] = str(Path('%USERPROFILE%') / path.relative_to(home) if home else path)
+        marker = '%USERPROFILE%' if os.name == 'nt' else '$HOME'
+        record['path'] = str(Path(marker) / path.relative_to(home) if home else path)
         try:
             record['availability'] = 'available' if identity(path) == stamp else 'changed'
         except FileNotFoundError:
@@ -139,7 +172,8 @@ class Stage:
         self.records = []
         self.output = check_local(downloads(store.runtime))
         if len(str(self.output)) > LONGEST - 59:
-            raise Problem('output', '下载文件夹的路径太长了，Windows 存不进去。请在软件里换一个短一点的下载文件夹，再重试。')
+            where = ('Windows 存不进去。' if os.name == 'nt' else '无法保存。')
+            raise Problem('output', f'下载文件夹的路径太长了，{where}请在软件里换一个短一点的下载文件夹，再重试。')
         self.output.mkdir(parents=True, exist_ok=True)
         # 不用 mkdtemp：它在 Windows 上只给本人权限，成品会带着走，共享给电视或别的账户时就打不开。
         self.work = self.output / f'.work-{job_id[2:10]}-{secrets.token_hex(6)}'

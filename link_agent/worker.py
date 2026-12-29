@@ -149,7 +149,7 @@ class Transfer:
         try:
             return response.read1(128 * 1024)
         except OSError as exc:
-            if exc.errno in GONE:       # 不接住会被当成磁盘出错
+            if exc.errno in GONE or getattr(exc, 'winerror', None) in GONE:       # 不接住会被当成磁盘出错
                 raise ConnectionError() from None
             raise
 

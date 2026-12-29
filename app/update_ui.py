@@ -22,7 +22,7 @@ from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from . import APP_NAME, APP_VERSION, app_update, icons, install_update, ui
+from . import APP_NAME, APP_VERSION, app_update, icons, install_update, theme, ui
 from .config import DATA
 from .theme import c
 
@@ -57,7 +57,8 @@ def rich(text):
     out = html.escape(text, quote=False)
     out = re.sub(r'\[([^\]]+)\]\((?:[^)]+)\)', r'\1', out)
     code_bg = _mix(c('text'), c('panel'), 0.08)
-    out = re.sub(r'`([^`]+)`', lambda m: f'<span style="font-family: Consolas, \'Cascadia Mono\', monospace; '
+    mono = theme.MONO if sys.platform == 'darwin' else "Consolas, 'Cascadia Mono'"
+    out = re.sub(r'`([^`]+)`', lambda m: f'<span style="font-family: {mono}, monospace; '
                                          f'background-color: {code_bg};">&nbsp;{m.group(1)}&nbsp;</span>', out)
     out = re.sub(r'\*\*([^*]+)\*\*', lambda m: f'<span style="font-weight: 600; color: {c("text").name()};">'
                                                f'{m.group(1)}</span>', out)

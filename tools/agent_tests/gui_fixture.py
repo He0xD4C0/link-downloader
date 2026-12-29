@@ -10,7 +10,7 @@ import guikit as kit  # noqa: E402
 
 class Window(unittest.TestCase):
     def test_coexist(self):
-        root = Path(os.environ['LD_ISOLATED_TEST'])
+        root = Path(os.environ['LD_ISOLATED_TEST']).resolve()
         self.assertIn(root, Path(kit.BOX).resolve().parents)
         window = kit.start()
         self.assertEqual(kit.APP.platformName(), 'offscreen')
